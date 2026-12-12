@@ -33,7 +33,7 @@ RunPod-deployable Docker image + API for Flux 3 Image Klein (uncensored). Repo/f
 - `HUGGING_FACE_HUB_TOKEN` and `COMFYUI_MODELS_DIR` live in gitignored `.env` (compose `env_file`). Never commit secrets. For RunPod persistence, mount a network volume and point `COMFYUI_MODELS_HOST` + `COMFYUI_MODELS_DIR` at it.
 - `workflows/` and `api/` are COPY'd into the image; compose bind-mounts them for local edit → restart.
 - Local rebuild: `./scripts/rebuild.sh` (build + up + remove old `image-gen-ecosystem:local` + prune dangling/build cache; keep `pytorch/pytorch` base).
-- CI: `.github/workflows/ghcr.yml` builds and pushes to GHCR on `main`.
+- CI: `.github/workflows/ghcr.yml` builds and pushes to GHCR on `main` and `v*` tags (`latest`, commit SHA, and semver like `1.0.0` / `1.0` from `v1.0.0`).
 
 ## Operator weight paths (gitignored)
 
