@@ -9,15 +9,32 @@ MODELS_DIR="${COMFYUI_MODELS_DIR:-${COMFYUI_DIR}/models}"
 export COMFYUI_MODELS_DIR="${MODELS_DIR}"
 HF_REPO="${FLUX_HF_REPO:-black-forest-labs/flux-3-image-klein-comfy}"
 
-# Precision selects which Klein weight files to ensure + expose to the API.
-# Default int8 for local / Quadro-class GPUs. Set bf16 on fat RunPod pods later.
+# DiT precision/variant defaults; CLIP and PUP have their own precision knobs.
+# Explicit FLUX_*_NAME / FLUX_*_MODEL overrides win over the maps below.
 FLUX_PRECISION="$(echo "${FLUX_PRECISION:-int8}" | tr '[:upper:]' '[:lower:]')"
 FLUX_VARIANT="$(echo "${FLUX_VARIANT:-base}" | tr '[:upper:]' '[:lower:]')"
+FLUX_CLIP_PRECISION="$(echo "${FLUX_CLIP_PRECISION:-${FLUX_PRECISION}}" | tr '[:upper:]' '[:lower:]')"
+FLUX_PUP_PRECISION="$(echo "${FLUX_PUP_PRECISION:-${FLUX_PRECISION}}" | tr '[:upper:]' '[:lower:]')"
+FLUX_PUP_ENABLED="$(echo "${FLUX_PUP_ENABLED:-true}" | tr '[:upper:]' '[:lower:]')"
 
 case "${FLUX_PRECISION}" in
   int8|bf16|nvfp4) ;;
   *)
     echo "[entrypoint] ERROR: FLUX_PRECISION must be int8, bf16, or nvfp4 (got: ${FLUX_PRECISION})" >&2
+    exit 1
+    ;;
+esac
+case "${FLUX_CLIP_PRECISION}" in
+  int8|bf16|nvfp4) ;;
+  *)
+    echo "[entrypoint] ERROR: FLUX_CLIP_PRECISION must be int8, bf16, or nvfp4 (got: ${FLUX_CLIP_PRECISION})" >&2
+    exit 1
+    ;;
+esac
+case "${FLUX_PUP_PRECISION}" in
+  int8|bf16|w4a8|nvfp4) ;;
+  *)
+    echo "[entrypoint] ERROR: FLUX_PUP_PRECISION must be int8, bf16, w4a8, or nvfp4 (got: ${FLUX_PUP_PRECISION})" >&2
     exit 1
     ;;
 esac
@@ -28,9 +45,20 @@ case "${FLUX_VARIANT}" in
     exit 1
     ;;
 esac
+case "${FLUX_PUP_ENABLED}" in
+  true|false|1|0|yes|no|on|off) ;;
+  *)
+    echo "[entrypoint] ERROR: FLUX_PUP_ENABLED must be true/false (got: ${FLUX_PUP_ENABLED})" >&2
+    exit 1
+    ;;
+esac
+case "${FLUX_PUP_ENABLED}" in
+  true|1|yes|on) FLUX_PUP_ENABLED=true ;;
+  *) FLUX_PUP_ENABLED=false ;;
+esac
 
 resolve_klein_paths() {
-  local dit_stem
+  local dit_stem default_unet default_clip default_pup clip_prec pup_prec
   if [[ "${FLUX_VARIANT}" == "base" ]]; then
     dit_stem="flux3-image-klein-base"
   else
@@ -38,29 +66,44 @@ resolve_klein_paths() {
   fi
 
   case "${FLUX_PRECISION}" in
-    int8)
-      FLUX_UNET_NAME="${dit_stem}-int8-convrot.safetensors"
-      FLUX_CLIP_NAME="qwen3vl_4b_int8_convrot.safetensors"
-      FLUX_PUP_NAME="qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors"
-      ;;
-    bf16)
-      FLUX_UNET_NAME="${dit_stem}-bf16.safetensors"
-      FLUX_CLIP_NAME="qwen3vl_4b_bf16.safetensors"
-      FLUX_PUP_NAME="qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors"
-      ;;
-    nvfp4)
-      FLUX_UNET_NAME="${dit_stem}-nvfp4.safetensors"
-      # TE has no nvfp4 build in the Comfy pack — pair with int8 TE.
-      FLUX_CLIP_NAME="qwen3vl_4b_int8_convrot.safetensors"
-      FLUX_PUP_NAME="qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors"
-      ;;
+    int8) default_unet="${dit_stem}-int8-convrot.safetensors" ;;
+    bf16) default_unet="${dit_stem}-bf16.safetensors" ;;
+    nvfp4) default_unet="${dit_stem}-nvfp4.safetensors" ;;
   esac
 
-  export FLUX_UNET_NAME FLUX_CLIP_NAME FLUX_PUP_NAME
-  export FLUX_MAIN_MODEL="${FLUX_MAIN_MODEL:-diffusion_models/${FLUX_UNET_NAME}}"
-  export FLUX_CLIP_MODEL="${FLUX_CLIP_MODEL:-text_encoders/${FLUX_CLIP_NAME}}"
-  export FLUX_PUP_MODEL="${FLUX_PUP_MODEL:-text_encoders/${FLUX_PUP_NAME}}"
-  export FLUX_VAE_MODEL="${FLUX_VAE_MODEL:-vae/flux2-vae.safetensors}"
+  # TE has no nvfp4 build in the Comfy pack — fall back to int8.
+  clip_prec="${FLUX_CLIP_PRECISION}"
+  [[ "${clip_prec}" == "nvfp4" ]] && clip_prec=int8
+  case "${clip_prec}" in
+    int8) default_clip="qwen3vl_4b_int8_convrot.safetensors" ;;
+    bf16) default_clip="qwen3vl_4b_bf16.safetensors" ;;
+  esac
+
+  pup_prec="${FLUX_PUP_PRECISION}"
+  [[ "${pup_prec}" == "nvfp4" ]] && pup_prec=int8
+  case "${pup_prec}" in
+    int8) default_pup="qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors" ;;
+    bf16) default_pup="qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors" ;;
+    w4a8) default_pup="qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors" ;;
+  esac
+
+  # Basename overrides (empty = use precision map).
+  FLUX_UNET_NAME="${FLUX_UNET_NAME:-${default_unet}}"
+  FLUX_CLIP_NAME="${FLUX_CLIP_NAME:-${default_clip}}"
+  FLUX_PUP_NAME="${FLUX_PUP_NAME:-${default_pup}}"
+
+  # Relative path overrides; if set, basename becomes the authoritative name.
+  FLUX_MAIN_MODEL="${FLUX_MAIN_MODEL:-diffusion_models/${FLUX_UNET_NAME}}"
+  FLUX_CLIP_MODEL="${FLUX_CLIP_MODEL:-text_encoders/${FLUX_CLIP_NAME}}"
+  FLUX_PUP_MODEL="${FLUX_PUP_MODEL:-text_encoders/${FLUX_PUP_NAME}}"
+  FLUX_VAE_MODEL="${FLUX_VAE_MODEL:-vae/flux2-vae.safetensors}"
+  FLUX_UNET_NAME="$(basename "${FLUX_MAIN_MODEL}")"
+  FLUX_CLIP_NAME="$(basename "${FLUX_CLIP_MODEL}")"
+  FLUX_PUP_NAME="$(basename "${FLUX_PUP_MODEL}")"
+
+  export FLUX_UNET_NAME FLUX_CLIP_NAME FLUX_PUP_NAME FLUX_PUP_ENABLED
+  export FLUX_MAIN_MODEL FLUX_CLIP_MODEL FLUX_PUP_MODEL FLUX_VAE_MODEL
+  export FLUX_PRECISION FLUX_VARIANT FLUX_CLIP_PRECISION FLUX_PUP_PRECISION
 }
 
 resolve_klein_paths
@@ -68,6 +111,7 @@ MAIN_REL="${FLUX_MAIN_MODEL}"
 MAIN_PATH="${MODELS_DIR}/${MAIN_REL}"
 
 echo "[entrypoint] FLUX_PRECISION=${FLUX_PRECISION} FLUX_VARIANT=${FLUX_VARIANT}"
+echo "[entrypoint] FLUX_CLIP_PRECISION=${FLUX_CLIP_PRECISION} FLUX_PUP_PRECISION=${FLUX_PUP_PRECISION} FLUX_PUP_ENABLED=${FLUX_PUP_ENABLED}"
 echo "[entrypoint] main=${MAIN_REL}"
 echo "[entrypoint] clip=${FLUX_CLIP_MODEL} pup=${FLUX_PUP_MODEL}"
 
@@ -163,8 +207,81 @@ PY
 API_HOST="${API_HOST:-0.0.0.0}"
 API_PORT="${API_PORT:-8090}"
 
+# Rewrite UI + API workflow weight filenames to match FLUX_PRECISION / FLUX_VARIANT.
+# ComfyUI loads names from JSON; it does not read our env vars.
+apply_workflow_precision() {
+  python - <<'PY'
+import os
+from pathlib import Path
+
+unet = os.environ["FLUX_UNET_NAME"]
+clip = os.environ["FLUX_CLIP_NAME"]
+pup = os.environ["FLUX_PUP_NAME"]
+
+unet_aliases = [
+    "flux3-image-klein-base-int8-convrot.safetensors",
+    "flux3-image-klein-base-bf16.safetensors",
+    "flux3-image-klein-base-nvfp4.safetensors",
+    "flux3-image-klein-int8-convrot.safetensors",
+    "flux3-image-klein-bf16.safetensors",
+    "flux3-image-klein-nvfp4.safetensors",
+]
+clip_aliases = [
+    "qwen3vl_4b_int8_convrot.safetensors",
+    "qwen3vl_4b_bf16.safetensors",
+]
+pup_aliases = [
+    "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
+    "qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
+    "qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors",
+]
+
+replacements: list[tuple[str, str]] = []
+for a in unet_aliases:
+    if a != unet:
+        replacements.append((a, unet))
+for a in clip_aliases:
+    if a != clip:
+        replacements.append((a, clip))
+for a in pup_aliases:
+    if a != pup:
+        replacements.append((a, pup))
+
+root = Path(os.environ.get("COMFYUI_DIR", "/opt/ComfyUI")) / "user" / "default" / "workflows"
+paths = [
+    root / "flux3-klein-base-t2i.json",
+    root / "api" / "flux3-klein-base-t2i.api.json",
+    root / "api" / "flux3-klein-base-ref.api.json",
+]
+for path in paths:
+    if not path.is_file():
+        print(f"[entrypoint] skip missing workflow: {path}", flush=True)
+        continue
+    text = path.read_text()
+    new = text
+    for old, dest in replacements:
+        new = new.replace(old, dest)
+    if new != text:
+        path.write_text(new)
+        print(f"[entrypoint] precision-patched workflow: {path}", flush=True)
+    else:
+        print(f"[entrypoint] workflow already matched precision: {path}", flush=True)
+PY
+}
+
 start_sshd
 ensure_main_model
+apply_workflow_precision
+
+# In-container AtomicChat PUP binary + CUDA12 libs (baked at image build).
+# Generate API starts/stops llama-server for sequential GPU handoff.
+PUP_LD="/opt/pup:/opt/cuda-pup/lib64"
+export LD_LIBRARY_PATH="${PUP_LD}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ -x /opt/pup/llama-server ]]; then
+  echo "[entrypoint] PUP binary ready: /opt/pup/llama-server (API starts/stops on demand)"
+else
+  echo "[entrypoint] WARNING: /opt/pup/llama-server missing — external PUP will fail until rebuild" >&2
+fi
 
 cd "${COMFYUI_DIR}"
 
@@ -176,6 +293,8 @@ python main.py \
 COMFY_PID=$!
 
 cleanup() {
+  # Best-effort: stop an in-flight PUP process with Comfy/API.
+  pkill -f '/opt/pup/llama-server' 2>/dev/null || true
   kill "${COMFY_PID}" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM

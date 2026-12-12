@@ -1,7 +1,7 @@
 {
   "id": "e8f30439-267f-45de-b260-db0d114b2c85",
   "revision": 0,
-  "last_node_id": 132,
+  "last_node_id": 133,
   "last_link_id": 146,
   "nodes": [
     {
@@ -108,10 +108,10 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Guide: [Subgraph](https://docs.comfy.org/interface/features/subgraph)\n\n## How to use\n\n1. Type your prompt in **Prompt**.\n2. Optional: draw **Bounding boxes** and give each one a description. Leave it empty for a normal prompt.\n   **⚠️ Requires Nodes 2.0 (ComfyUI icon → Nodes 2.0).**\n3. **Prompt Upsampler** expands the prompt; with boxes it keeps them and expands their descriptions. The result is shown in **Upsampled prompt**. Turn it off with *enable upsampler*.\n4. **Diffusion** renders the image: base model, 50 steps, cfg 4 (the empty negative prompt is the reference default). Pick the models, seed and *alpha* (timestep shift; default 16, the model's reference is 6.93) there.\n\n## Prompt upsampler\n\nThe upsampler's system prompts are published at [black-forest-labs/flux-3-image-klein-pup](https://huggingface.co/black-forest-labs/flux-3-image-klein-pup).\n\n## Model Links\n\n- [Hugging Face:black-forest-labs/flux-3-image-klein-comfy](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy)\n\n**text_encoders**\n\n- [qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/blob/main/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors)\n- [qwen3vl_4b_int8_convrot.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3vl_4b_int8_convrot.safetensors)\n\n**diffusion_models**\n\n- [flux3-image-klein-base-int8-convrot.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-base-int8-convrot.safetensors)\n\n**vae**\n\n- [flux2-vae.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/vae/flux2-vae.safetensors)\n\n\n## Model Storage Location\n\n```\n📂 ComfyUI/\n├── 📂 models/\n│   ├── 📂 text_encoders/\n│   │   ├── qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors\n│   │   └── qwen3vl_4b_int8_convrot.safetensors\n│   ├── 📂 diffusion_models/\n│   │   └── flux3-image-klein-base-int8-convrot.safetensors\n│   └── 📂 vae/\n│       └── flux2-vae.safetensors\n```\n\n## Report Issue\n\nNote: Please update ComfyUI first ([guide](https://docs.comfy.org/installation/update_comfyui)) and prepare required models. Desktop/Cloud updates follow stable releases, so some nightly-supported models may not be available yet.\n\n- Cannot run / runtime errors: [ComfyUI/issues](https://github.com/comfyanonymous/ComfyUI/issues)\n- UI / frontend issues: [ComfyUI_frontend/issues](https://github.com/Comfy-Org/ComfyUI_frontend/issues)\n- Workflow issues: [workflow_templates/issues](https://github.com/Comfy-Org/workflow_templates/issues)\n"
+        "## How this graph works (matches Studio / API)\n\n1. Type your prompt in **Prompt**.\n2. **External PUP (AtomicChat)** calls the compose `pup` service at `http://pup:8080` (same as `POST /v1/images/generations`). It is **not** the stock BFL safetensors Prompt Upsampler.\n3. The caption is shown in **Caption (external PUP)**, then **Diffusion** renders Klein.\n4. Toggle **enable** off on the External PUP node to send the raw prompt (debug only).\n\nBounding-boxes UI is unused on this path (API t2i external PUP does not use boxes yet).\n\n**Deploy:** local 16GB keeps `PUP_NGL=0` (CPU). RunPod 48GB+: `PUP_NGL=99`.\n"
       ],
       "widgets_values_named": {
-        "text": "Guide: [Subgraph](https://docs.comfy.org/interface/features/subgraph)\n\n## How to use\n\n1. Type your prompt in **Prompt**.\n2. Optional: draw **Bounding boxes** and give each one a description. Leave it empty for a normal prompt.\n   **⚠️ Requires Nodes 2.0 (ComfyUI icon → Nodes 2.0).**\n3. **Prompt Upsampler** expands the prompt; with boxes it keeps them and expands their descriptions. The result is shown in **Upsampled prompt**. Turn it off with *enable upsampler*.\n4. **Diffusion** renders the image: base model, 50 steps, cfg 4 (the empty negative prompt is the reference default). Pick the models, seed and *alpha* (timestep shift; default 16, the model's reference is 6.93) there.\n\n## Prompt upsampler\n\nThe upsampler's system prompts are published at [black-forest-labs/flux-3-image-klein-pup](https://huggingface.co/black-forest-labs/flux-3-image-klein-pup).\n\n## Model Links\n\n- [Hugging Face:black-forest-labs/flux-3-image-klein-comfy](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy)\n\n**text_encoders**\n\n- [qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/blob/main/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors)\n- [qwen3vl_4b_int8_convrot.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3vl_4b_int8_convrot.safetensors)\n\n**diffusion_models**\n\n- [flux3-image-klein-base-int8-convrot.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-base-int8-convrot.safetensors)\n\n**vae**\n\n- [flux2-vae.safetensors](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/vae/flux2-vae.safetensors)\n\n\n## Model Storage Location\n\n```\n📂 ComfyUI/\n├── 📂 models/\n│   ├── 📂 text_encoders/\n│   │   ├── qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors\n│   │   └── qwen3vl_4b_int8_convrot.safetensors\n│   ├── 📂 diffusion_models/\n│   │   └── flux3-image-klein-base-int8-convrot.safetensors\n│   └── 📂 vae/\n│       └── flux2-vae.safetensors\n```\n\n## Report Issue\n\nNote: Please update ComfyUI first ([guide](https://docs.comfy.org/installation/update_comfyui)) and prepare required models. Desktop/Cloud updates follow stable releases, so some nightly-supported models may not be available yet.\n\n- Cannot run / runtime errors: [ComfyUI/issues](https://github.com/comfyanonymous/ComfyUI/issues)\n- UI / frontend issues: [ComfyUI_frontend/issues](https://github.com/Comfy-Org/ComfyUI_frontend/issues)\n- Workflow issues: [workflow_templates/issues](https://github.com/Comfy-Org/workflow_templates/issues)\n"
+        "text": "## How this graph works (matches Studio / API)\n\n1. Type your prompt in **Prompt**.\n2. **External PUP (AtomicChat)** calls the compose `pup` service at `http://pup:8080` (same as `POST /v1/images/generations`). It is **not** the stock BFL safetensors Prompt Upsampler.\n3. The caption is shown in **Caption (external PUP)**, then **Diffusion** renders Klein.\n4. Toggle **enable** off on the External PUP node to send the raw prompt (debug only).\n\nBounding-boxes UI is unused on this path (API t2i external PUP does not use boxes yet).\n\n**Deploy:** local 16GB keeps `PUP_NGL=0` (CPU). RunPod 48GB+: `PUP_NGL=99`.\n"
       },
       "color": "#222",
       "bgcolor": "#000"
@@ -272,21 +272,21 @@
       },
       "widgets_values": [],
       "widgets_values_named": {},
-      "title": "Upsampled prompt",
+      "title": "Caption (external PUP)",
       "color": "#323",
       "bgcolor": "#535"
     },
     {
       "id": 127,
-      "type": "294d97c2-5179-4d93-a7ae-87b9745df54a",
-      "title": "Prompt Upsampler",
+      "type": "ExternalPupUpsample",
+      "title": "External PUP (AtomicChat)",
       "pos": [
         480,
         30
       ],
       "size": [
         560,
-        224
+        200
       ],
       "flags": {},
       "order": 50,
@@ -299,26 +299,11 @@
           "link": 111
         },
         {
-          "label": "bounding_boxes",
-          "name": "bounding_boxes",
-          "type": "ARRAY",
-          "link": 112
-        },
-        {
-          "label": "enable upsampler",
+          "label": "enable",
           "name": "enable",
           "type": "BOOLEAN",
           "widget": {
             "name": "enable"
-          },
-          "link": null
-        },
-        {
-          "label": "upsampler model",
-          "name": "upsampler_model",
-          "type": "COMBO",
-          "widget": {
-            "name": "upsampler_model"
           },
           "link": null
         }
@@ -334,19 +319,15 @@
         }
       ],
       "properties": {
-        "previewExposures": []
+        "Node name for S&R": "ExternalPupUpsample"
       },
       "color": "#323",
       "bgcolor": "#535",
       "widgets_values": [
-        "",
-        true,
-        "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors"
+        true
       ],
       "widgets_values_named": {
-        "prompt": "",
-        "enable": true,
-        "upsampler_model": "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors"
+        "enable": true
       }
     },
     {
@@ -527,14 +508,6 @@
       127,
       0,
       "STRING"
-    ],
-    [
-      112,
-      25,
-      2,
-      127,
-      1,
-      "ARRAY"
     ],
     [
       113,
@@ -751,19 +724,19 @@
               "Node name for S&R": "CLIPLoader",
               "models": [
                 {
-                  "name": "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
-                  "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
+                  "name": "qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
+                  "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
                   "directory": "text_encoders"
                 }
               ]
             },
             "widgets_values": [
-              "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
+              "qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
               "flux3",
               "default"
             ],
             "widgets_values_named": {
-              "clip_name": "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
+              "clip_name": "qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
               "type": "flux3",
               "device": "default"
             },
@@ -2547,7 +2520,7 @@
                 "localized_name": "model",
                 "name": "model",
                 "type": "MODEL",
-                "link": 139
+                "link": 145
               },
               {
                 "localized_name": "max_shift",
@@ -2587,6 +2560,68 @@
               1024,
               1024
             ]
+          },
+          {
+            "id": 133,
+            "type": "LoraLoaderModelOnly",
+            "pos": [
+              860,
+              200
+            ],
+            "size": [
+              420,
+              100
+            ],
+            "flags": {},
+            "order": 10,
+            "mode": 0,
+            "inputs": [
+              {
+                "localized_name": "model",
+                "name": "model",
+                "type": "MODEL",
+                "link": 139
+              },
+              {
+                "localized_name": "lora_name",
+                "name": "lora_name",
+                "type": "COMBO",
+                "widget": {
+                  "name": "lora_name"
+                }
+              },
+              {
+                "localized_name": "strength_model",
+                "name": "strength_model",
+                "type": "FLOAT",
+                "widget": {
+                  "name": "strength_model"
+                }
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "MODEL",
+                "name": "MODEL",
+                "type": "MODEL",
+                "slot_index": 0,
+                "links": [
+                  145
+                ]
+              }
+            ],
+            "properties": {
+              "Node name for S&R": "LoraLoaderModelOnly"
+            },
+            "widgets_values": [
+              "party_time_v2.1_flux3.safetensors",
+              0.8
+            ],
+            "widgets_values_named": {
+              "lora_name": "party_time_v2.1_flux3.safetensors",
+              "strength_model": 0.8
+            },
+            "title": "Party Time (breasts LoRA)"
           }
         ],
         "groups": [
@@ -2804,7 +2839,7 @@
             "id": 139,
             "origin_id": 101,
             "origin_slot": 0,
-            "target_id": 132,
+            "target_id": 133,
             "target_slot": 0,
             "type": "MODEL"
           },
@@ -2847,6 +2882,14 @@
             "target_id": 107,
             "target_slot": 8,
             "type": "FLOAT"
+          },
+          {
+            "id": 145,
+            "origin_id": 133,
+            "origin_slot": 0,
+            "target_id": 132,
+            "target_slot": 0,
+            "type": "MODEL"
           }
         ],
         "extra": {}

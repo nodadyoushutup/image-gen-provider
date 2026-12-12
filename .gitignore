@@ -66,3 +66,7 @@ temp/
 output/
 outputs/
 generated/
+data/
+
+# Scratch / host-side NudeNet weight drop (weights ignored via *.onnx)
+nn-onnx/

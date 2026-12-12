@@ -24,14 +24,27 @@ RunPod-deployable Docker image + API for Flux 3 Image Klein (uncensored). Repo/f
 
 - `Dockerfile` `FROM pytorch/pytorch:*-cuda*-cudnn9-runtime` (official Hub image — do not rebuild torch yourself).
 - Image clones [ComfyUI](https://github.com/comfyanonymous/ComfyUI) at build time on top of that base.
-- `entrypoint.sh` starts `sshd`, resolves Klein paths from `FLUX_PRECISION` (default `int8`) + `FLUX_VARIANT` (default `base`), ensures those weights under `COMFYUI_MODELS_DIR` (HF download if missing — only the selected precision), starts ComfyUI on `:8188`, and the generate API on `:8090`.
-- REST generate: `POST /v1/images/generations` with `{"prompt":"..."}` → `image/png`. Uses `SaveImageWebsocket` (no output disk write). Workflow: `workflows/api/flux3-klein-base-t2i.api.json` (UNET/CLIP names overridden from env).
+- `entrypoint.sh` starts `sshd`, resolves weight basenames from separate knobs (`FLUX_PRECISION` / `FLUX_VARIANT` for DiT, `FLUX_CLIP_PRECISION`, `FLUX_PUP_PRECISION`, plus optional `FLUX_*_NAME` / `FLUX_*_MODEL` overrides), ensures those files under `COMFYUI_MODELS_DIR` (HF download if missing), patches UI + API workflow JSONs to match, starts ComfyUI on `:8188`, and the generate API on `:8090`. One Compose service / one container.
+- REST generate: `POST /v1/images/generations` with `{"prompt":"..."}` → `image/png`. Optional `images:[{b64}]` uses Klein `ReferenceMultiLatent` (`workflows/api/flux3-klein-base-ref.api.json`). Uses `SaveImageWebsocket` (no output disk write). T2I workflow: `workflows/api/flux3-klein-base-t2i.api.json`.
+- **External PUP (default, in-container):** AtomicChat uncensored GGUF via baked `/opt/pup/llama-server` (copied from `ghcr.io/ggml-org/llama.cpp:server-cuda` at image build). Generate API calls `EXTERNAL_PUP_URL` (`http://127.0.0.1:8080`). Built-in Comfy safetensors PUP stays off. **Sequential GPU handoff** (`EXTERNAL_PUP_SEQUENTIAL=true`): unload Comfy → start llama-server (`PUP_NGL=99`, `PUP_CUDA_VISIBLE_DEVICES=0`) → caption → stop process → diffuse. No sibling `pup` container / no docker.sock. Studio toggle `comfy_external_pup` A/B skips PUP when off.
+- **Local dual-GPU split:** DiT (+ LoRAs) + sequential PUP on Comfy's default device `gpu:0` (Quadro 5000); TE + VAE on `gpu:1` (2060) via `SelectCLIPDevice` / `SelectVAEDevice`. Env: `FLUX_CLIP_DEVICE`, `FLUX_VAE_DEVICE`. Never wrap the DiT in `SelectModelDevice`: on Turing it recasts bf16 weights to fp16 compute and Flux renders turn to noisy oil-paint. On single-GPU RunPod set both to `gpu:0`.
+- **Party Time breast refine (generate API only):** when `party_time=true`, after Flux.3 PNG: unload Comfy → NudeNet **640m** in isolated `/opt/nudenet-venv` (CUDA only, `NUDENET_CUDA_DEVICE` default `1` / 2060; **no CPU fallback**; keeps ORT+cu12 out of Comfy/torch cu13) → if breast boxes, Flux.2 Klein 9B + NippleDiffusion masked inpaint on `gpu:0` (`workflows/api/flux2-klein-breast-inpaint.api.json`) → return refined PNG. Soft-fail to the original PNG if weights/boxes/Comfy fail (`BREAST_REFINE_ENABLED`). Studio keeps the existing Party Time toggle only. **UI mock:** `workflows/flux2-klein-breast-inpaint.json` (Comfy sidebar).
 - SSH: `openssh-server` + `sshd` at boot (key-only; password auth off). RunPod supplies pubkeys; optional `PUBLIC_KEY`/`SSH_PUBLIC_KEY` is appended if set. Compose maps `${SSH_HOST_PORT:-2222}:22`.
 - `HUGGING_FACE_HUB_TOKEN` and `COMFYUI_MODELS_DIR` live in gitignored `.env` (compose `env_file`). Never commit secrets. For RunPod persistence, mount a network volume and point `COMFYUI_MODELS_HOST` + `COMFYUI_MODELS_DIR` at it.
 - `workflows/` and `api/` are COPY'd into the image; compose bind-mounts them for local edit → restart.
 - Local rebuild: `./scripts/rebuild.sh` (build + up + remove old `image-gen-ecosystem:local` + prune dangling/build cache; keep `pytorch/pytorch` base).
 - CI: `.github/workflows/ghcr.yml` builds and pushes to GHCR on `main`.
 
+## Operator weight paths (gitignored)
+
+| Asset | Path under `models/` |
+|-------|----------------------|
+| NudeNet 640m | Drop at `nn-onnx/640m.onnx` (operator download) and ensure `models/nudenet/640m.onnx` (runtime path; hardlink/copy). NudeNet v3.4-weights `640m.onnx`. |
+| Flux.2 Klein 9B distilled FP8 DiT | `diffusion_models/flux-2-klein-9b-fp8.safetensors` (`FLUX2_UNET_NAME`; HF `black-forest-labs/FLUX.2-klein-9b-fp8`) |
+| Flux.2 text encoder | `text_encoders/qwen_3_8b_fp8mixed.safetensors` (`FLUX2_CLIP_NAME`; Comfy-Org pack) |
+| Shared VAE | `vae/flux2-vae.safetensors` (already used by Flux.3) |
+| NippleDiffusion v2 | `loras/nipplediffusion-f2-klein-9b_v2.safetensors` (`FLUX2_NIPPLE_LORA`) |
+
 ## Out of scope (for now)
 
-Uncensored TE/pup, LoRAs, multi-job queue, auth.
+Multi-job queue, auth.

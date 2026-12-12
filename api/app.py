@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import copy
 import json
 import os
 import random
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,7 @@ import httpx
 import websockets
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 COMFY_HOST = os.environ.get("COMFYUI_INTERNAL_HOST", "127.0.0.1")
 COMFY_PORT = int(os.environ.get("COMFYUI_PORT", "8188"))
@@ -28,14 +30,82 @@ WORKFLOW_PATH = Path(
         "/opt/ComfyUI/user/default/workflows/api/flux3-klein-base-t2i.api.json",
     )
 )
+REF_WORKFLOW_PATH = Path(
+    os.environ.get(
+        "FLUX_API_REF_WORKFLOW",
+        "/opt/ComfyUI/user/default/workflows/api/flux3-klein-base-ref.api.json",
+    )
+)
+PUP_SYSTEM_PROMPT_PATH = Path(
+    os.environ.get("FLUX_PUP_SYSTEM_PROMPT", "/opt/api/pup_system_prompt.txt")
+)
 GENERATE_TIMEOUT_S = float(os.environ.get("FLUX_GENERATE_TIMEOUT_S", "600"))
-# Basename overrides from entrypoint (FLUX_PRECISION). Empty = keep workflow JSON.
+MAX_REF_IMAGES = 10
+
+# Basename overrides from entrypoint. Empty = keep workflow JSON values.
 FLUX_UNET_NAME = os.environ.get("FLUX_UNET_NAME", "").strip()
 FLUX_CLIP_NAME = os.environ.get("FLUX_CLIP_NAME", "").strip()
+FLUX_PUP_NAME = os.environ.get("FLUX_PUP_NAME", "").strip()
+FLUX_PUP_ENABLED = os.environ.get("FLUX_PUP_ENABLED", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+# In-container AtomicChat PUP (llama-server on loopback). Not a sibling container.
+EXTERNAL_PUP_ENABLED = os.environ.get("EXTERNAL_PUP_ENABLED", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+EXTERNAL_PUP_URL = os.environ.get("EXTERNAL_PUP_URL", "http://127.0.0.1:8080").rstrip("/")
+EXTERNAL_PUP_TIMEOUT_S = float(os.environ.get("EXTERNAL_PUP_TIMEOUT_S", "300"))
+# Sequential GPU handoff everywhere (local + RunPod): free Comfy → start PUP
+# → caption → stop PUP → diffuse. Do not keep both resident.
+EXTERNAL_PUP_SEQUENTIAL = os.environ.get(
+    "EXTERNAL_PUP_SEQUENTIAL", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+PUP_BIN = os.environ.get("PUP_BIN", "/opt/pup/llama-server").strip() or "/opt/pup/llama-server"
+PUP_MODEL = os.environ.get(
+    "PUP_MODEL",
+    "/opt/ComfyUI/models/pup/FLUX-3-Image-Klein-pup-Uncensored-Q8_0.gguf",
+).strip()
+PUP_NGL = os.environ.get("PUP_NGL", "99").strip() or "99"
+PUP_HOST = os.environ.get("PUP_HOST", "127.0.0.1").strip() or "127.0.0.1"
+PUP_PORT = int(os.environ.get("PUP_PORT", "8080"))
+PUP_CUDA_VISIBLE_DEVICES = os.environ.get("PUP_CUDA_VISIBLE_DEVICES", "0").strip() or "0"
+PUP_CTX = os.environ.get("PUP_CTX", "8192").strip() or "8192"
+# Dual-GPU local split (Quadro 5000 = gpu:0, 2060 = gpu:1). RunPod single-GPU:
+# set both to gpu:0 (or default). The DiT always uses Comfy's default device.
+FLUX_CLIP_DEVICE = os.environ.get("FLUX_CLIP_DEVICE", "gpu:1").strip() or "gpu:1"
+FLUX_VAE_DEVICE = os.environ.get("FLUX_VAE_DEVICE", "gpu:1").strip() or "gpu:1"
+# Party Time (Flux.3 female nudity / breasts). Loaded only when request asks.
+PARTY_TIME_LORA = os.environ.get(
+    "FLUX_PARTY_TIME_LORA", "party_time_v2.1_flux3.safetensors"
+).strip()
+PARTY_TIME_STRENGTH_DEFAULT = float(os.environ.get("FLUX_PARTY_TIME_STRENGTH", "0.8"))
+PARTY_TIME_NODE_ID = "16"
+SELECT_CLIP_NODE_ID = "30"
+SELECT_VAE_NODE_ID = "31"
 
 app = FastAPI(title="image-gen-ecosystem", version="0.1.0")
 _lock = asyncio.Lock()
 _workflow_template: dict[str, Any] | None = None
+_ref_workflow_template: dict[str, Any] | None = None
+_pup_system_prompt: str | None = None
+_pup_proc: asyncio.subprocess.Process | None = None
+
+_DATA_URL_RE = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+class ImageInput(BaseModel):
+    """One reference image as raw base64 or a data:image/…;base64,… URL."""
+
+    b64: str = Field(..., min_length=1)
 
 
 class GenerateRequest(BaseModel):
@@ -45,41 +115,276 @@ class GenerateRequest(BaseModel):
     seed: int | None = Field(None, ge=0, le=2**63 - 1)
     steps: int = Field(50, ge=1, le=100)
     cfg: float = Field(3.5, ge=0.0, le=30.0)
+    # None = follow EXTERNAL_PUP_ENABLED env. True/False = per-request A/B override.
+    external_pup: bool | None = None
+    # When true, insert Party Time LoRA on the DiT for this run only.
+    party_time: bool = False
+    party_time_strength: float = Field(
+        PARTY_TIME_STRENGTH_DEFAULT, ge=0.0, le=2.0
+    )
+    images: list[ImageInput] = Field(default_factory=list, max_length=MAX_REF_IMAGES)
+
+    @field_validator("images")
+    @classmethod
+    def _cap_images(cls, value: list[ImageInput]) -> list[ImageInput]:
+        if len(value) > MAX_REF_IMAGES:
+            raise ValueError(f"At most {MAX_REF_IMAGES} reference images")
+        return value
 
 
 def _align16(n: int) -> int:
     return max(64, (n // 16) * 16)
 
 
+def _load_pup_system_prompt() -> str:
+    global _pup_system_prompt
+    if _pup_system_prompt is None:
+        if not PUP_SYSTEM_PROMPT_PATH.is_file():
+            raise RuntimeError(f"pup system prompt missing: {PUP_SYSTEM_PROMPT_PATH}")
+        _pup_system_prompt = PUP_SYSTEM_PROMPT_PATH.read_text().strip()
+    return _pup_system_prompt
+
+
+def _use_builtin_pup() -> bool:
+    """Built-in Comfy TextGenerate PUP. Off when the external service owns upsampling."""
+    return FLUX_PUP_ENABLED and not EXTERNAL_PUP_ENABLED
+
+
+async def _external_pup_upsample(prompt: str) -> str:
+    """Expand prompt via llama-server on the compose network (AtomicChat GGUF)."""
+    body = {
+        "messages": [
+            {"role": "system", "content": _load_pup_system_prompt()},
+            {"role": "user", "content": prompt},
+        ],
+        "max_tokens": 3584,
+        "temperature": 1.0,
+        "top_k": 1,
+        "top_p": 0.95,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "repeat_penalty": 1.0,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    url = f"{EXTERNAL_PUP_URL}/v1/chat/completions"
+    try:
+        async with httpx.AsyncClient(timeout=EXTERNAL_PUP_TIMEOUT_S) as client:
+            r = await client.post(url, json=body)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"external PUP unreachable at {EXTERNAL_PUP_URL}: {exc}",
+        ) from exc
+    if r.status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"external PUP HTTP {r.status_code}: {r.text[:500]}",
+        )
+    try:
+        payload = r.json()
+        caption = str(payload["choices"][0]["message"]["content"]).strip()
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"external PUP bad response: {exc}",
+        ) from exc
+    if not caption:
+        raise HTTPException(status_code=502, detail="external PUP returned empty caption")
+    return caption
+
+
+def _load_json_workflow(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise RuntimeError(f"API workflow missing: {path}")
+    return json.loads(path.read_text())
+
+
 def _load_workflow() -> dict[str, Any]:
     global _workflow_template
     if _workflow_template is None:
-        if not WORKFLOW_PATH.is_file():
-            raise RuntimeError(f"API workflow missing: {WORKFLOW_PATH}")
-        _workflow_template = json.loads(WORKFLOW_PATH.read_text())
+        _workflow_template = _load_json_workflow(WORKFLOW_PATH)
     return copy.deepcopy(_workflow_template)
 
 
-def _build_prompt(req: GenerateRequest) -> dict[str, Any]:
-    graph = _load_workflow()
-    width = _align16(req.width)
-    height = _align16(req.height)
-    seed = req.seed if req.seed is not None else random.randint(0, 2**63 - 1)
+def _load_ref_workflow() -> dict[str, Any]:
+    global _ref_workflow_template
+    if _ref_workflow_template is None:
+        _ref_workflow_template = _load_json_workflow(REF_WORKFLOW_PATH)
+    return copy.deepcopy(_ref_workflow_template)
 
+
+def _decode_image_b64(raw: str) -> tuple[bytes, str]:
+    text = raw.strip()
+    match = _DATA_URL_RE.match(text)
+    if match:
+        ext = match.group(1).lower()
+        if ext == "jpeg":
+            ext = "jpg"
+        payload = match.group(2)
+    else:
+        ext = "png"
+        payload = text
+        if "," in payload and payload.lower().startswith("data:"):
+            payload = payload.split(",", 1)[1]
+    try:
+        data = base64.b64decode(payload, validate=False)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"invalid image b64: {exc}") from exc
+    if not data:
+        raise HTTPException(status_code=400, detail="empty image payload")
+    return data, ext
+
+
+def _apply_common_graph(
+    graph: dict[str, Any],
+    *,
+    prompt: str,
+    width: int,
+    height: int,
+    seed: int,
+    steps: int,
+    cfg: float,
+) -> None:
     if FLUX_UNET_NAME:
         graph["1"]["inputs"]["unet_name"] = FLUX_UNET_NAME
     if FLUX_CLIP_NAME:
         graph["2"]["inputs"]["clip_name"] = FLUX_CLIP_NAME
 
-    graph["4"]["inputs"]["text"] = req.prompt
+    use_builtin_pup = _use_builtin_pup()
+    graph["11"]["inputs"]["value"] = prompt
+    graph["12"]["inputs"]["value"] = _load_pup_system_prompt()
+    graph["15"]["inputs"]["switch"] = use_builtin_pup
+    if FLUX_PUP_NAME:
+        graph["13"]["inputs"]["clip_name"] = FLUX_PUP_NAME
+    graph["14"]["inputs"]["sampling_mode.seed"] = seed
+
+    if not use_builtin_pup:
+        for key in ("12", "13", "14", "15"):
+            graph.pop(key, None)
+        graph["4"]["inputs"]["text"] = prompt
+
     graph["6"]["inputs"]["width"] = width
     graph["6"]["inputs"]["height"] = height
     graph["7"]["inputs"]["width"] = width
     graph["7"]["inputs"]["height"] = height
     graph["8"]["inputs"]["seed"] = seed
-    graph["8"]["inputs"]["steps"] = req.steps
-    graph["8"]["inputs"]["cfg"] = req.cfg
-    return graph
+    graph["8"]["inputs"]["steps"] = steps
+    graph["8"]["inputs"]["cfg"] = cfg
+
+
+def _apply_party_time_lora(
+    graph: dict[str, Any], *, enabled: bool, strength: float
+) -> None:
+    """Insert Party Time between UNET and ModelSamplingFlux, or leave DiT bare.
+
+    Off path omits the LoRA node so Comfy never loads the weights (no VRAM cost).
+    """
+    graph.pop(PARTY_TIME_NODE_ID, None)
+    sampling = graph.get("7")
+    if not isinstance(sampling, dict):
+        return
+    inputs = sampling.setdefault("inputs", {})
+    if not enabled or not PARTY_TIME_LORA:
+        inputs["model"] = ["1", 0]
+        return
+    strength = max(0.0, min(2.0, float(strength)))
+    graph[PARTY_TIME_NODE_ID] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {
+            "model": ["1", 0],
+            "lora_name": PARTY_TIME_LORA,
+            "strength_model": strength,
+        },
+    }
+    inputs["model"] = [PARTY_TIME_NODE_ID, 0]
+
+
+def _apply_device_placement(graph: dict[str, Any]) -> None:
+    """Pin TE+VAE to secondary GPU, DiT (+ LoRA) to primary.
+
+    Comfy still loads nodes on demand; this only sets which card holds each
+    model while it is resident. Sequential PUP continues to free Comfy first.
+    """
+    # TE → secondary (2060)
+    graph[SELECT_CLIP_NODE_ID] = {
+        "class_type": "SelectCLIPDevice",
+        "inputs": {"clip": ["2", 0], "device": FLUX_CLIP_DEVICE},
+    }
+    for nid in ("4", "5"):
+        node = graph.get(nid)
+        if isinstance(node, dict):
+            node.setdefault("inputs", {})["clip"] = [SELECT_CLIP_NODE_ID, 0]
+
+    # VAE → secondary (2060); only the full-precision flux2-vae exists
+    graph[SELECT_VAE_NODE_ID] = {
+        "class_type": "SelectVAEDevice",
+        "inputs": {"vae": ["3", 0], "device": FLUX_VAE_DEVICE},
+    }
+    for nid in ("9", "20"):
+        node = graph.get(nid)
+        if isinstance(node, dict) and "vae" in node.get("inputs", {}):
+            node["inputs"]["vae"] = [SELECT_VAE_NODE_ID, 0]
+
+    # DiT stays on Comfy's default device (gpu:0): SelectModelDevice recasts bf16
+    # weights to fp16 compute on Turing, which overflows Flux and wrecks renders.
+
+
+def _build_prompt(
+    req: GenerateRequest, uploaded_names: list[str]
+) -> tuple[dict[str, Any], int]:
+    width = _align16(req.width)
+    height = _align16(req.height)
+    seed = req.seed if req.seed is not None else random.randint(0, 2**63 - 1)
+
+    if uploaded_names:
+        graph = _load_ref_workflow()
+        # Drop template LoadImage / ref wiring; rebuild for N images.
+        for key in list(graph.keys()):
+            if key.isdigit() and int(key) >= 100:
+                graph.pop(key, None)
+        graph.pop("20", None)
+
+        image_links: list[list[Any]] = []
+        for index, name in enumerate(uploaded_names):
+            node_id = str(100 + index)
+            graph[node_id] = {
+                "class_type": "LoadImage",
+                "inputs": {"image": name},
+            }
+            image_links.append([node_id, 0])
+        graph["20"] = {
+            "class_type": "ReferenceMultiLatent",
+            "inputs": {
+                "positive": ["4", 0],
+                "negative": ["5", 0],
+                "vae": ["3", 0],
+                "resolution": "resize",
+                "resolution.megapixels": 1.0,
+                "images": image_links,
+            },
+        }
+        graph["8"]["inputs"]["positive"] = ["20", 0]
+        graph["8"]["inputs"]["negative"] = ["20", 1]
+        graph["8"]["inputs"]["latent_image"] = ["6", 0]
+    else:
+        graph = _load_workflow()
+
+    _apply_common_graph(
+        graph,
+        prompt=req.prompt,
+        width=width,
+        height=height,
+        seed=seed,
+        steps=req.steps,
+        cfg=req.cfg,
+    )
+    _apply_party_time_lora(
+        graph,
+        enabled=bool(req.party_time),
+        strength=float(req.party_time_strength),
+    )
+    _apply_device_placement(graph)
+    return graph, seed
 
 
 async def _wait_comfy(timeout_s: float = 120.0) -> None:
@@ -97,9 +402,203 @@ async def _wait_comfy(timeout_s: float = 120.0) -> None:
             await asyncio.sleep(0.5)
 
 
-async def _generate_png(req: GenerateRequest) -> bytes:
+async def _upload_images(images: list[ImageInput]) -> list[str]:
+    if not images:
+        return []
+    names: list[str] = []
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        for index, item in enumerate(images):
+            data, ext = _decode_image_b64(item.b64)
+            filename = f"studio-ref-{uuid.uuid4().hex[:12]}-{index}.{ext}"
+            r = await client.post(
+                f"{COMFY_HTTP}/upload/image",
+                files={"image": (filename, data, f"image/{ext}")},
+                data={"overwrite": "true"},
+            )
+            if r.status_code >= 400:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Comfy upload failed: {r.text}",
+                )
+            payload = r.json()
+            names.append(str(payload.get("name") or filename))
+    return names
+
+
+def _want_external_pup(req: GenerateRequest) -> bool:
+    if req.external_pup is not None:
+        return bool(req.external_pup)
+    return EXTERNAL_PUP_ENABLED
+
+
+async def _free_comfy_models() -> None:
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            await client.post(
+                f"{COMFY_HTTP}/free",
+                json={"unload_models": True, "free_memory": True},
+            )
+    except httpx.HTTPError:
+        pass
+
+
+async def _pup_health_ok() -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            r = await client.get(f"{EXTERNAL_PUP_URL}/health")
+            return r.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+async def _pup_kill_orphans() -> None:
+    """Best-effort: stop a leftover llama-server from a prior crash."""
+    global _pup_proc
+    if _pup_proc is not None and _pup_proc.returncode is None:
+        return
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "pkill",
+            "-f",
+            PUP_BIN,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.wait()
+    except (FileNotFoundError, OSError):
+        pass
+
+
+async def _pup_process_start() -> None:
+    """Start in-container llama-server (same image as Comfy/API)."""
+    global _pup_proc
+    if await _pup_health_ok():
+        return
+    if _pup_proc is not None and _pup_proc.returncode is None:
+        return
+
+    await _pup_kill_orphans()
+    await asyncio.sleep(0.5)
+
+    if not Path(PUP_BIN).is_file():
+        raise HTTPException(
+            status_code=502,
+            detail=f"PUP binary missing: {PUP_BIN} (rebuild image to bake /opt/pup)",
+        )
+    if not Path(PUP_MODEL).is_file():
+        raise HTTPException(
+            status_code=502,
+            detail=f"PUP model missing: {PUP_MODEL}",
+        )
+
+    env = os.environ.copy()
+    env["CUDA_VISIBLE_DEVICES"] = PUP_CUDA_VISIBLE_DEVICES
+    # libggml-cuda needs CUDA 12 + /opt/pup (pytorch base ships cu13 for torch).
+    lib_dirs = [
+        "/opt/pup",
+        "/opt/cuda-pup/lib64",
+        "/opt/nudenet-venv/lib/python3.12/site-packages/nvidia/cuda_runtime/lib",
+        "/opt/nudenet-venv/lib/python3.12/site-packages/nvidia/cublas/lib",
+        "/usr/local/lib/python3.12/dist-packages/nvidia/nccl/lib",
+    ]
+    existing = [p for p in lib_dirs if Path(p).is_dir()]
+    prev = env.get("LD_LIBRARY_PATH", "")
+    joined = ":".join(existing + ([prev] if prev else []))
+    env["LD_LIBRARY_PATH"] = joined
+
+    try:
+        _pup_proc = await asyncio.create_subprocess_exec(
+            PUP_BIN,
+            "-m",
+            PUP_MODEL,
+            "--host",
+            PUP_HOST,
+            "--port",
+            str(PUP_PORT),
+            "-ngl",
+            PUP_NGL,
+            "-c",
+            PUP_CTX,
+            "--jinja",
+            cwd="/opt/pup",
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"failed to start PUP process: {exc}",
+        ) from exc
+
+
+async def _pup_process_stop() -> None:
+    global _pup_proc
+    proc = _pup_proc
+    _pup_proc = None
+    if proc is None:
+        await _pup_kill_orphans()
+        return
+    if proc.returncode is not None:
+        return
+    proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=15.0)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+
+
+async def _wait_external_pup(timeout_s: float = 180.0) -> None:
+    deadline = asyncio.get_event_loop().time() + timeout_s
+    while True:
+        if await _pup_health_ok():
+            return
+        if _pup_proc is not None and _pup_proc.returncode is not None:
+            err = ""
+            if _pup_proc.stderr is not None:
+                try:
+                    err = (await _pup_proc.stderr.read())[:500].decode(
+                        "utf-8", errors="replace"
+                    )
+                except Exception:
+                    err = ""
+            raise HTTPException(
+                status_code=502,
+                detail=f"PUP process exited before ready (code {_pup_proc.returncode}): {err}",
+            )
+        if asyncio.get_event_loop().time() >= deadline:
+            raise HTTPException(
+                status_code=502,
+                detail=f"external PUP not ready at {EXTERNAL_PUP_URL}",
+            )
+        await asyncio.sleep(1.0)
+
+
+async def _with_external_pup_caption(prompt: str) -> str:
+    """Run AtomicChat PUP, optionally swapping GPU residency with Comfy."""
+    if EXTERNAL_PUP_SEQUENTIAL:
+        await _free_comfy_models()
+        await asyncio.sleep(1.0)
+        await _pup_process_start()
+        await _wait_external_pup()
+    try:
+        return await _external_pup_upsample(prompt)
+    finally:
+        if EXTERNAL_PUP_SEQUENTIAL:
+            await _pup_process_stop()
+            await asyncio.sleep(1.0)
+
+
+async def _generate_png(req: GenerateRequest) -> tuple[bytes, int]:
     client_id = str(uuid.uuid4())
-    prompt = _build_prompt(req)
+    uploaded = await _upload_images(req.images)
+    prompt_text = req.prompt
+    if _want_external_pup(req):
+        prompt_text = await _with_external_pup_caption(prompt_text)
+        # Feed the caption as the user prompt with built-in PUP forced off.
+        req = req.model_copy(update={"prompt": prompt_text})
+    prompt, seed = _build_prompt(req, uploaded)
     png: bytes | None = None
 
     async with websockets.connect(
@@ -168,13 +667,17 @@ async def _generate_png(req: GenerateRequest) -> bytes:
 
     if not png:
         raise HTTPException(status_code=500, detail="no image received from ComfyUI")
-    return png
+    return png, seed
 
 
 @app.on_event("startup")
 async def _startup() -> None:
     await _wait_comfy()
     _load_workflow()
+    if REF_WORKFLOW_PATH.is_file():
+        _load_ref_workflow()
+    if _use_builtin_pup() or EXTERNAL_PUP_ENABLED:
+        _load_pup_system_prompt()
 
 
 @app.get("/health")
@@ -185,7 +688,21 @@ async def health() -> dict[str, str]:
             comfy = "ok" if r.status_code == 200 else "down"
     except Exception:
         comfy = "down"
-    return {"status": "ok" if comfy == "ok" else "degraded", "comfyui": comfy}
+    external_pup = "off"
+    if EXTERNAL_PUP_ENABLED:
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                r = await client.get(f"{EXTERNAL_PUP_URL}/health")
+                external_pup = "ok" if r.status_code == 200 else "down"
+        except Exception:
+            external_pup = "down"
+    return {
+        "status": "ok" if comfy == "ok" else "degraded",
+        "comfyui": comfy,
+        "pup": "on" if _use_builtin_pup() else "off",
+        "external_pup": external_pup,
+        "external_pup_url": EXTERNAL_PUP_URL if EXTERNAL_PUP_ENABLED else "",
+    }
 
 
 @app.post("/v1/images/generations")
@@ -193,5 +710,13 @@ async def generate(req: GenerateRequest) -> Response:
     if _lock.locked():
         raise HTTPException(status_code=429, detail="generation already in progress")
     async with _lock:
-        png = await _generate_png(req)
-    return Response(content=png, media_type="image/png")
+        png, seed = await _generate_png(req)
+        if req.party_time:
+            from .breast_refine import refine_breasts
+
+            png = await refine_breasts(png, free_comfy=_free_comfy_models)
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"X-Image-Seed": str(seed)},
+    )

@@ -1,0 +1,860 @@
+{
+  "id": "a7c3e910-breast-refine-flux2-klein",
+  "revision": 0,
+  "last_node_id": 20,
+  "last_link_id": 20,
+  "nodes": [
+    {
+      "id": 20,
+      "type": "MarkdownNote",
+      "pos": [
+        -520,
+        40
+      ],
+      "size": [
+        480,
+        320
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "## Party Time breast refine (Flux.2)\n\nVisual mock of the API stage that runs **after** Flux.3 when Studio Party Time is on:\n\n1. Load Party Time PNG + NudeNet breast mask\n2. Flux.2 Klein 9B + **NippleDiffusion** LoRA\n3. Masked inpaint (denoise ~0.55) \u2192 SaveImage\n\nAPI graph: `workflows/api/flux2-klein-breast-inpaint.api.json`\n\nDiT stays on Comfy default `gpu:0` (do **not** wrap in SelectModelDevice \u2014 Turing fp16 cast). TE/VAE on `gpu:1`. Drop weights under `models/` before Queue."
+      ],
+      "title": "About"
+    },
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        420,
+        100
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "flux-2-klein-9b-fp8.safetensors",
+        "default"
+      ],
+      "title": "Flux.2 Klein 9B"
+    },
+    {
+      "id": 16,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        40,
+        200
+      ],
+      "size": [
+        420,
+        100
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "slot_index": 0,
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "nipplediffusion-f2-klein-9b_v2.safetensors",
+        0.85
+      ],
+      "title": "NippleDiffusion"
+    },
+    {
+      "id": 2,
+      "type": "CLIPLoader",
+      "pos": [
+        40,
+        500
+      ],
+      "size": [
+        420,
+        130
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "slot_index": 0,
+          "links": [
+            4
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen_3_8b_fp8mixed.safetensors",
+        "flux2",
+        "default"
+      ],
+      "title": "Flux.2 text encoder"
+    },
+    {
+      "id": 30,
+      "type": "SelectCLIPDevice",
+      "pos": [
+        40,
+        690
+      ],
+      "size": [
+        420,
+        80
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "slot_index": 0,
+          "links": [
+            5,
+            6
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SelectCLIPDevice"
+      },
+      "widgets_values": [
+        "gpu:1"
+      ],
+      "title": "TE \u2192 gpu:1"
+    },
+    {
+      "id": 3,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        830
+      ],
+      "size": [
+        420,
+        80
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "slot_index": 0,
+          "links": [
+            7
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "flux2-vae.safetensors"
+      ]
+    },
+    {
+      "id": 31,
+      "type": "SelectVAEDevice",
+      "pos": [
+        40,
+        970
+      ],
+      "size": [
+        420,
+        80
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "slot_index": 0,
+          "links": [
+            8,
+            9
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SelectVAEDevice"
+      },
+      "widgets_values": [
+        "gpu:1"
+      ],
+      "title": "VAE \u2192 gpu:1"
+    },
+    {
+      "id": 100,
+      "type": "LoadImage",
+      "pos": [
+        520,
+        40
+      ],
+      "size": [
+        320,
+        340
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            10
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "breast-src.png",
+        "image"
+      ],
+      "title": "Party Time PNG"
+    },
+    {
+      "id": 101,
+      "type": "LoadImageMask",
+      "pos": [
+        520,
+        440
+      ],
+      "size": [
+        320,
+        140
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 0,
+          "links": [
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImageMask"
+      },
+      "widgets_values": [
+        "breast-mask.png",
+        "red"
+      ],
+      "title": "NudeNet breast mask"
+    },
+    {
+      "id": 4,
+      "type": "CLIPTextEncode",
+      "pos": [
+        900,
+        40
+      ],
+      "size": [
+        420,
+        200
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "slot_index": 0,
+          "links": [
+            12
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        "Photorealistic close detail of natural adult female breasts: clearly defined nipples and areolae with soft pinkish-tan pigment, subtle areola texture and gentle projection, visible skin pores and microtexture. Preserve exact pose, lighting, identity, breast shape and size from the source; refine fidelity only."
+      ],
+      "title": "Refine prompt (fixed)"
+    },
+    {
+      "id": 5,
+      "type": "CLIPTextEncode",
+      "pos": [
+        900,
+        300
+      ],
+      "size": [
+        420,
+        100
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "slot_index": 0,
+          "links": [
+            13
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "title": "Negative (empty)"
+    },
+    {
+      "id": 102,
+      "type": "VAEEncode",
+      "pos": [
+        900,
+        460
+      ],
+      "size": [
+        320,
+        60
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "pixels",
+          "type": "IMAGE",
+          "link": 10
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            14,
+            15
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEEncode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 103,
+      "type": "SetLatentNoiseMask",
+      "pos": [
+        900,
+        580
+      ],
+      "size": [
+        320,
+        60
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 14
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            16
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SetLatentNoiseMask"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 104,
+      "type": "ReferenceLatent",
+      "pos": [
+        900,
+        700
+      ],
+      "size": [
+        320,
+        60
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 12
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 15,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "slot_index": 0,
+          "links": [
+            17
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ReferenceLatent"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 8,
+      "type": "KSampler",
+      "pos": [
+        1400,
+        40
+      ],
+      "size": [
+        360,
+        460
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 17
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 13
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "slot_index": 0,
+          "links": [
+            18
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        0,
+        "randomize",
+        4,
+        1.0,
+        "euler",
+        "simple",
+        0.55
+      ],
+      "title": "Breast inpaint"
+    },
+    {
+      "id": 9,
+      "type": "VAEDecode",
+      "pos": [
+        1400,
+        560
+      ],
+      "size": [
+        360,
+        60
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 18
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            19
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 10,
+      "type": "SaveImage",
+      "pos": [
+        1840,
+        40
+      ],
+      "size": [
+        420,
+        460
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 19
+        }
+      ],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "flux2_breast_refine"
+      ],
+      "title": "Refined PNG"
+    }
+  ],
+  "links": [
+    {
+      "id": 1,
+      "origin_id": 1,
+      "origin_slot": 0,
+      "target_id": 16,
+      "target_slot": 0,
+      "type": "MODEL"
+    },
+    {
+      "id": 2,
+      "origin_id": 16,
+      "origin_slot": 0,
+      "target_id": 8,
+      "target_slot": 0,
+      "type": "MODEL"
+    },
+    {
+      "id": 4,
+      "origin_id": 2,
+      "origin_slot": 0,
+      "target_id": 30,
+      "target_slot": 0,
+      "type": "CLIP"
+    },
+    {
+      "id": 5,
+      "origin_id": 30,
+      "origin_slot": 0,
+      "target_id": 4,
+      "target_slot": 0,
+      "type": "CLIP"
+    },
+    {
+      "id": 6,
+      "origin_id": 30,
+      "origin_slot": 0,
+      "target_id": 5,
+      "target_slot": 0,
+      "type": "CLIP"
+    },
+    {
+      "id": 7,
+      "origin_id": 3,
+      "origin_slot": 0,
+      "target_id": 31,
+      "target_slot": 0,
+      "type": "VAE"
+    },
+    {
+      "id": 8,
+      "origin_id": 31,
+      "origin_slot": 0,
+      "target_id": 102,
+      "target_slot": 1,
+      "type": "VAE"
+    },
+    {
+      "id": 9,
+      "origin_id": 31,
+      "origin_slot": 0,
+      "target_id": 9,
+      "target_slot": 1,
+      "type": "VAE"
+    },
+    {
+      "id": 10,
+      "origin_id": 100,
+      "origin_slot": 0,
+      "target_id": 102,
+      "target_slot": 0,
+      "type": "IMAGE"
+    },
+    {
+      "id": 11,
+      "origin_id": 101,
+      "origin_slot": 0,
+      "target_id": 103,
+      "target_slot": 1,
+      "type": "MASK"
+    },
+    {
+      "id": 12,
+      "origin_id": 4,
+      "origin_slot": 0,
+      "target_id": 104,
+      "target_slot": 0,
+      "type": "CONDITIONING"
+    },
+    {
+      "id": 13,
+      "origin_id": 5,
+      "origin_slot": 0,
+      "target_id": 8,
+      "target_slot": 2,
+      "type": "CONDITIONING"
+    },
+    {
+      "id": 14,
+      "origin_id": 102,
+      "origin_slot": 0,
+      "target_id": 103,
+      "target_slot": 0,
+      "type": "LATENT"
+    },
+    {
+      "id": 15,
+      "origin_id": 102,
+      "origin_slot": 0,
+      "target_id": 104,
+      "target_slot": 1,
+      "type": "LATENT"
+    },
+    {
+      "id": 16,
+      "origin_id": 103,
+      "origin_slot": 0,
+      "target_id": 8,
+      "target_slot": 3,
+      "type": "LATENT"
+    },
+    {
+      "id": 17,
+      "origin_id": 104,
+      "origin_slot": 0,
+      "target_id": 8,
+      "target_slot": 1,
+      "type": "CONDITIONING"
+    },
+    {
+      "id": 18,
+      "origin_id": 8,
+      "origin_slot": 0,
+      "target_id": 9,
+      "target_slot": 0,
+      "type": "LATENT"
+    },
+    {
+      "id": 19,
+      "origin_id": 9,
+      "origin_slot": 0,
+      "target_id": 10,
+      "target_slot": 0,
+      "type": "IMAGE"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Models (Flux.2 + NippleDiffusion)",
+      "bounding": [
+        20,
+        0,
+        460,
+        1100
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "Image + mask",
+      "bounding": [
+        500,
+        0,
+        360,
+        620
+      ],
+      "color": "#8A8",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "Condition + latent mask",
+      "bounding": [
+        880,
+        0,
+        460,
+        820
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "Inpaint \u2192 preview",
+      "bounding": [
+        1380,
+        0,
+        920,
+        720
+      ],
+      "color": "#b58b2a",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "workflowRendererVersion": "LG"
+  },
+  "version": 0.4
+}
