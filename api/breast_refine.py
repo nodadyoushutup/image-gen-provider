@@ -311,6 +311,7 @@ async def refine_breasts(
     png_bytes: bytes,
     *,
     free_comfy,
+    on_stage=None,
 ) -> bytes:
     """Detect breasts and inpaint; return refined or original PNG."""
     if not BREAST_REFINE_ENABLED:
@@ -321,10 +322,15 @@ async def refine_breasts(
         log.warning("breast refine skipped: %s", reason)
         return png_bytes
 
+    def _stage(name: str) -> None:
+        if callable(on_stage):
+            on_stage(name)
+
     try:
         await free_comfy()
         await asyncio.sleep(0.5)
 
+        _stage("nudenet")
         boxes = await asyncio.to_thread(detect_breast_boxes, png_bytes)
         if not boxes:
             log.warning("breast refine: no NudeNet breast boxes; keeping original")
@@ -348,6 +354,7 @@ async def refine_breasts(
 
         import random
 
+        _stage("flux2")
         seed = random.randint(0, 2**31 - 1)
         graph = _build_inpaint_graph(
             image_name=image_name, mask_name=mask_name, seed=seed

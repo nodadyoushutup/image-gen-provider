@@ -91,10 +91,17 @@ SELECT_VAE_NODE_ID = "31"
 
 app = FastAPI(title="image-gen-ecosystem", version="0.1.0")
 _lock = asyncio.Lock()
+# idle | pup | flux3 | nudenet | flux2 — visible via /health for Studio status pill
+_job_stage: str = "idle"
 _workflow_template: dict[str, Any] | None = None
 _ref_workflow_template: dict[str, Any] | None = None
 _pup_system_prompt: str | None = None
 _pup_proc: asyncio.subprocess.Process | None = None
+
+
+def _set_job_stage(stage: str) -> None:
+    global _job_stage
+    _job_stage = stage
 
 _DATA_URL_RE = re.compile(
     r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$",
@@ -595,9 +602,11 @@ async def _generate_png(req: GenerateRequest) -> tuple[bytes, int]:
     uploaded = await _upload_images(req.images)
     prompt_text = req.prompt
     if _want_external_pup(req):
+        _set_job_stage("pup")
         prompt_text = await _with_external_pup_caption(prompt_text)
         # Feed the caption as the user prompt with built-in PUP forced off.
         req = req.model_copy(update={"prompt": prompt_text})
+    _set_job_stage("flux3")
     prompt, seed = _build_prompt(req, uploaded)
     png: bytes | None = None
 
@@ -696,9 +705,12 @@ async def health() -> dict[str, str]:
                 external_pup = "ok" if r.status_code == 200 else "down"
         except Exception:
             external_pup = "down"
+    stage = _job_stage if _lock.locked() else "idle"
     return {
         "status": "ok" if comfy == "ok" else "degraded",
         "comfyui": comfy,
+        "busy": "true" if _lock.locked() else "false",
+        "stage": stage,
         "pup": "on" if _use_builtin_pup() else "off",
         "external_pup": external_pup,
         "external_pup_url": EXTERNAL_PUP_URL if EXTERNAL_PUP_ENABLED else "",
@@ -710,11 +722,19 @@ async def generate(req: GenerateRequest) -> Response:
     if _lock.locked():
         raise HTTPException(status_code=429, detail="generation already in progress")
     async with _lock:
-        png, seed = await _generate_png(req)
-        if req.party_time:
-            from .breast_refine import refine_breasts
+        try:
+            _set_job_stage("flux3")
+            png, seed = await _generate_png(req)
+            if req.party_time:
+                from .breast_refine import refine_breasts
 
-            png = await refine_breasts(png, free_comfy=_free_comfy_models)
+                png = await refine_breasts(
+                    png,
+                    free_comfy=_free_comfy_models,
+                    on_stage=_set_job_stage,
+                )
+        finally:
+            _set_job_stage("idle")
     return Response(
         content=png,
         media_type="image/png",
