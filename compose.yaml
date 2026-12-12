@@ -28,5 +28,9 @@ services:
       COMFYUI_MODELS_DIR: ${COMFYUI_MODELS_DIR:-/opt/ComfyUI/models}
       HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
       FLUX_HF_REPO: ${FLUX_HF_REPO:-black-forest-labs/flux-3-image-klein-comfy}
-      FLUX_MAIN_MODEL: ${FLUX_MAIN_MODEL:-diffusion_models/flux3-image-klein-base-int8-convrot.safetensors}
+      # int8 default for Quadro/local; set bf16 on RunPod when ready.
+      FLUX_PRECISION: ${FLUX_PRECISION:-int8}
+      FLUX_VARIANT: ${FLUX_VARIANT:-base}
+      # Optional absolute overrides (skip precision filename map).
+      FLUX_MAIN_MODEL: ${FLUX_MAIN_MODEL:-}
     restart: unless-stopped

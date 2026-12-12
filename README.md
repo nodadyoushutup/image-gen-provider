@@ -4,11 +4,15 @@ Docker image around **ComfyUI** + a thin REST generate API for **FLUX 3 Image Kl
 
 Published image (after CI): `ghcr.io/nodadyoushutup/image-gen-ecosystem`.
 
+**Designed for a high-end RunPod GPU** with **BF16** Klein (max quality). Local compose is for bring-up only — not the performance target.
+
 ## Status
 
 ComfyUI serves the UI on **8188**. The generate API listens on **8090**: send a prompt, get an image back (PNG). Outputs are ephemeral (websocket capture — not written to disk).
 
 Base image: official **`pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime`**.
+
+**`FLUX_PRECISION`** (default **`int8`**) selects which Klein files entrypoint downloads and the API loads. Use **`bf16`** later on fat RunPod GPUs; local Quadro stays on int8. Optional **`FLUX_VARIANT=base|distilled`** (default `base`).
 
 ## Local smoke test
 

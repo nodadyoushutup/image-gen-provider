@@ -8,10 +8,68 @@ PORT="${COMFYUI_PORT:-8188}"
 MODELS_DIR="${COMFYUI_MODELS_DIR:-${COMFYUI_DIR}/models}"
 export COMFYUI_MODELS_DIR="${MODELS_DIR}"
 HF_REPO="${FLUX_HF_REPO:-black-forest-labs/flux-3-image-klein-comfy}"
-# Distilled int8 is the everyday Klein file; Base is better for NSFW/LoRA work.
-# Default to Base int8 (fits ~8GB-class cards / this host's 6GB with offload).
-MAIN_REL="${FLUX_MAIN_MODEL:-diffusion_models/flux3-image-klein-base-int8-convrot.safetensors}"
+
+# Precision selects which Klein weight files to ensure + expose to the API.
+# Default int8 for local / Quadro-class GPUs. Set bf16 on fat RunPod pods later.
+FLUX_PRECISION="$(echo "${FLUX_PRECISION:-int8}" | tr '[:upper:]' '[:lower:]')"
+FLUX_VARIANT="$(echo "${FLUX_VARIANT:-base}" | tr '[:upper:]' '[:lower:]')"
+
+case "${FLUX_PRECISION}" in
+  int8|bf16|nvfp4) ;;
+  *)
+    echo "[entrypoint] ERROR: FLUX_PRECISION must be int8, bf16, or nvfp4 (got: ${FLUX_PRECISION})" >&2
+    exit 1
+    ;;
+esac
+case "${FLUX_VARIANT}" in
+  base|distilled) ;;
+  *)
+    echo "[entrypoint] ERROR: FLUX_VARIANT must be base or distilled (got: ${FLUX_VARIANT})" >&2
+    exit 1
+    ;;
+esac
+
+resolve_klein_paths() {
+  local dit_stem
+  if [[ "${FLUX_VARIANT}" == "base" ]]; then
+    dit_stem="flux3-image-klein-base"
+  else
+    dit_stem="flux3-image-klein"
+  fi
+
+  case "${FLUX_PRECISION}" in
+    int8)
+      FLUX_UNET_NAME="${dit_stem}-int8-convrot.safetensors"
+      FLUX_CLIP_NAME="qwen3vl_4b_int8_convrot.safetensors"
+      FLUX_PUP_NAME="qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors"
+      ;;
+    bf16)
+      FLUX_UNET_NAME="${dit_stem}-bf16.safetensors"
+      FLUX_CLIP_NAME="qwen3vl_4b_bf16.safetensors"
+      FLUX_PUP_NAME="qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors"
+      ;;
+    nvfp4)
+      FLUX_UNET_NAME="${dit_stem}-nvfp4.safetensors"
+      # TE has no nvfp4 build in the Comfy pack — pair with int8 TE.
+      FLUX_CLIP_NAME="qwen3vl_4b_int8_convrot.safetensors"
+      FLUX_PUP_NAME="qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors"
+      ;;
+  esac
+
+  export FLUX_UNET_NAME FLUX_CLIP_NAME FLUX_PUP_NAME
+  export FLUX_MAIN_MODEL="${FLUX_MAIN_MODEL:-diffusion_models/${FLUX_UNET_NAME}}"
+  export FLUX_CLIP_MODEL="${FLUX_CLIP_MODEL:-text_encoders/${FLUX_CLIP_NAME}}"
+  export FLUX_PUP_MODEL="${FLUX_PUP_MODEL:-text_encoders/${FLUX_PUP_NAME}}"
+  export FLUX_VAE_MODEL="${FLUX_VAE_MODEL:-vae/flux2-vae.safetensors}"
+}
+
+resolve_klein_paths
+MAIN_REL="${FLUX_MAIN_MODEL}"
 MAIN_PATH="${MODELS_DIR}/${MAIN_REL}"
+
+echo "[entrypoint] FLUX_PRECISION=${FLUX_PRECISION} FLUX_VARIANT=${FLUX_VARIANT}"
+echo "[entrypoint] main=${MAIN_REL}"
+echo "[entrypoint] clip=${FLUX_CLIP_MODEL} pup=${FLUX_PUP_MODEL}"
 
 start_sshd() {
   # RunPod (and similar) already install operator pubkeys into the container.
@@ -49,8 +107,7 @@ ensure_main_model() {
     exit 1
   fi
 
-  # Pull main DiT plus the companions ComfyUI needs to actually load Klein.
-  # Skip any file that already exists.
+  # Pull only the precision selected above (default int8) — no BF16 unless asked.
   python - <<'PY'
 import os
 import sys
@@ -60,19 +117,13 @@ from huggingface_hub import hf_hub_download
 
 repo = os.environ.get("FLUX_HF_REPO", "black-forest-labs/flux-3-image-klein-comfy")
 models_dir = Path(os.environ.get("COMFYUI_MODELS_DIR", "/opt/ComfyUI/models"))
-main_rel = os.environ.get(
-    "FLUX_MAIN_MODEL",
-    "diffusion_models/flux3-image-klein-base-int8-convrot.safetensors",
-)
-
-# Companion files for a runnable ComfyUI Klein stack (official download example).
 files = [
-    main_rel,
-    "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
-    "vae/flux2-vae.safetensors",
-    "text_encoders/qwen3.5_9b_flux3_prompt_upsampler_int8_convrot.safetensors",
+    os.environ["FLUX_MAIN_MODEL"],
+    os.environ["FLUX_CLIP_MODEL"],
+    os.environ["FLUX_VAE_MODEL"],
+    os.environ["FLUX_PUP_MODEL"],
 ]
-# De-dupe while preserving order
+
 seen = set()
 ordered = []
 for f in files:
@@ -101,7 +152,7 @@ for rel in ordered:
         print(f"[entrypoint] ERROR downloading {rel}: {e}", file=sys.stderr, flush=True)
         sys.exit(1)
 
-main = models_dir / main_rel
+main = models_dir / os.environ["FLUX_MAIN_MODEL"]
 if not main.is_file():
     print(f"[entrypoint] ERROR: main model still missing after download: {main}", file=sys.stderr)
     sys.exit(1)

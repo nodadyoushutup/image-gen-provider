@@ -29,6 +29,9 @@ WORKFLOW_PATH = Path(
     )
 )
 GENERATE_TIMEOUT_S = float(os.environ.get("FLUX_GENERATE_TIMEOUT_S", "600"))
+# Basename overrides from entrypoint (FLUX_PRECISION). Empty = keep workflow JSON.
+FLUX_UNET_NAME = os.environ.get("FLUX_UNET_NAME", "").strip()
+FLUX_CLIP_NAME = os.environ.get("FLUX_CLIP_NAME", "").strip()
 
 app = FastAPI(title="image-gen-ecosystem", version="0.1.0")
 _lock = asyncio.Lock()
@@ -62,6 +65,11 @@ def _build_prompt(req: GenerateRequest) -> dict[str, Any]:
     width = _align16(req.width)
     height = _align16(req.height)
     seed = req.seed if req.seed is not None else random.randint(0, 2**63 - 1)
+
+    if FLUX_UNET_NAME:
+        graph["1"]["inputs"]["unet_name"] = FLUX_UNET_NAME
+    if FLUX_CLIP_NAME:
+        graph["2"]["inputs"]["clip_name"] = FLUX_CLIP_NAME
 
     graph["4"]["inputs"]["text"] = req.prompt
     graph["6"]["inputs"]["width"] = width
