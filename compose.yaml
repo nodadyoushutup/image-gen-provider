@@ -1,0 +1,32 @@
+name: image-gen-ecosystem
+
+services:
+  comfyui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: image-gen-ecosystem:local
+    ports:
+      # Host 8090 — 8080 is taken by cadvisor on this box.
+      - "${API_HOST_PORT:-8090}:8090"
+      - "8188:8188"
+      - "${SSH_HOST_PORT:-2222}:22"
+    gpus: all
+    env_file:
+      - .env
+    volumes:
+      # Host path → container models root (override both for a RunPod network volume).
+      - ${COMFYUI_MODELS_HOST:-./models}:${COMFYUI_MODELS_DIR:-/opt/ComfyUI/models}
+      # Repo workflows → ComfyUI sidebar path (overrides image COPY; restart to pick up edits).
+      - ${COMFYUI_WORKFLOWS_HOST:-./workflows}:/opt/ComfyUI/user/default/workflows
+      - ${COMFYUI_API_HOST:-./api}:/opt/api
+    environment:
+      COMFYUI_LISTEN: "0.0.0.0"
+      COMFYUI_PORT: "8188"
+      API_HOST: "0.0.0.0"
+      API_PORT: "8090"
+      COMFYUI_MODELS_DIR: ${COMFYUI_MODELS_DIR:-/opt/ComfyUI/models}
+      HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
+      FLUX_HF_REPO: ${FLUX_HF_REPO:-black-forest-labs/flux-3-image-klein-comfy}
+      FLUX_MAIN_MODEL: ${FLUX_MAIN_MODEL:-diffusion_models/flux3-image-klein-base-int8-convrot.safetensors}
+    restart: unless-stopped

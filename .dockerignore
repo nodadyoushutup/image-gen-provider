@@ -1,0 +1,16 @@
+.git
+.gitignore
+*.md
+.env
+.env.*
+models
+checkpoints
+output
+outputs
+generated
+tmp
+temp
+logs
+__pycache__
+.venv
+venv

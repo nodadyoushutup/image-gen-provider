@@ -1,0 +1,68 @@
+# Secrets / local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Models / caches (large; never commit weights)
+# Keep models/ folder layout via .gitkeep; ignore payloads under it.
+models/**
+!models/**/
+!models/**/.gitkeep
+checkpoints/
+loras/
+vae/
+unet/
+clip/
+text_encoders/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.onnx
+huggingface/
+.cache/
+HF_HOME/
+TRANSFORMERS_CACHE/
+TORCH_HOME/
+
+# Docker / build
+*.tar
+*.tar.gz
+
+# IDE / OS
+.cursor/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs / runtime
+logs/
+*.log
+tmp/
+temp/
+output/
+outputs/
+generated/
