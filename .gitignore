@@ -69,7 +69,7 @@ generated/
 data/
 
 # NudeNet bake dir: keep layout in git; ignore the ONNX payload (Docker COPY
-# uses local file when present, else downloads official v3.4-weights at build).
+# uses local file when present, else downloads this repo's nudenet-640m release).
 nn-onnx/**
 !nn-onnx/
 !nn-onnx/.gitkeep

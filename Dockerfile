@@ -63,11 +63,16 @@ RUN mkdir -p /opt/nn-onnx
 COPY nn-onnx/ /opt/nn-onnx/
 RUN python - <<'PY'
 from pathlib import Path
-import urllib.request
+import subprocess
 
 dest = Path("/opt/nn-onnx/640m.onnx")
 MIN = 1_000_000
-URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
+# Upstream notAI-tech release now redirects anonymous clients to login HTML.
+# Hosted copy on this repo's public release (see tag nudenet-640m).
+URL = (
+    "https://github.com/nodadyoushutup/image-gen-provider/"
+    "releases/download/nudenet-640m/640m.onnx"
+)
 
 
 def _onnx_ok(path: Path) -> bool:
@@ -89,7 +94,18 @@ else:
     else:
         print(f"[build] downloading NudeNet 640m from {URL}")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    urllib.request.urlretrieve(URL, dest)
+    # curl follows GitHub release → Azure blob redirects; urllib often saves HTML.
+    subprocess.check_call(
+        [
+            "curl",
+            "-fsSL",
+            "--retry",
+            "3",
+            "-o",
+            str(dest),
+            URL,
+        ]
+    )
     if not _onnx_ok(dest):
         size = dest.stat().st_size if dest.exists() else 0
         raise SystemExit(

@@ -186,11 +186,13 @@ ensure_baked_nudenet() {
   python - <<'PY'
 import os
 import shutil
-import urllib.request
 from pathlib import Path
 
 MIN = 1_000_000
-URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
+URL = (
+    "https://github.com/nodadyoushutup/image-gen-provider/"
+    "releases/download/nudenet-640m/640m.onnx"
+)
 src = Path(os.environ.get("NUDENET_BAKED_PATH", "/opt/nn-onnx/640m.onnx"))
 dest = Path(
     os.environ.get(
@@ -221,7 +223,11 @@ else:
         if src.exists():
             src.unlink()
         try:
-            urllib.request.urlretrieve(URL, src)
+            import subprocess
+
+            subprocess.check_call(
+                ["curl", "-fsSL", "--retry", "3", "-o", str(src), URL]
+            )
         except Exception as exc:
             print(f"[entrypoint] WARNING: NudeNet download failed: {exc}", flush=True)
     if _onnx_ok(src):
