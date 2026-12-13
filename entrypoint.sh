@@ -7,6 +7,8 @@ PORT="${COMFYUI_PORT:-8188}"
 # Native ComfyUI models root via --models-directory (default: <install>/models).
 MODELS_DIR="${COMFYUI_MODELS_DIR:-${COMFYUI_DIR}/models}"
 export COMFYUI_MODELS_DIR="${MODELS_DIR}"
+# ComfyUI requires the models root to exist before --models-directory (empty OK).
+mkdir -p "${MODELS_DIR}"
 HF_REPO="${FLUX_HF_REPO:-black-forest-labs/flux-3-image-klein-comfy}"
 
 # DiT precision/variant defaults; CLIP and PUP have their own precision knobs.
@@ -179,12 +181,16 @@ PY
 }
 
 # NudeNet is baked into the image at /opt/nn-onnx/640m.onnx (repo nn-onnx/).
+# If the bake is a stub/HTML (CI download failure), re-fetch once at boot.
 ensure_baked_nudenet() {
   python - <<'PY'
 import os
 import shutil
+import urllib.request
 from pathlib import Path
 
+MIN = 1_000_000
+URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
 src = Path(os.environ.get("NUDENET_BAKED_PATH", "/opt/nn-onnx/640m.onnx"))
 dest = Path(
     os.environ.get(
@@ -192,21 +198,47 @@ dest = Path(
         "/opt/ComfyUI/models/nudenet/640m.onnx",
     )
 )
-if dest.is_file() and dest.stat().st_size > 1_000_000:
+
+
+def _onnx_ok(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size <= MIN:
+        return False
+    head = path.read_bytes()[:64].lstrip()
+    return not head.startswith(b"<")
+
+
+if _onnx_ok(dest):
     print(f"[entrypoint] NudeNet present: {dest}", flush=True)
-elif src.is_file() and src.stat().st_size > 1_000_000:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(src, dest)
-    except OSError:
-        shutil.copy2(src, dest)
-    print(f"[entrypoint] NudeNet linked from baked image: {dest}", flush=True)
 else:
-    print(
-        f"[entrypoint] WARNING: baked NudeNet missing at {src} "
-        f"(rebuild image with nn-onnx/640m.onnx)",
-        flush=True,
-    )
+    if not _onnx_ok(src):
+        print(
+            f"[entrypoint] baked NudeNet invalid at {src} "
+            f"({src.stat().st_size if src.exists() else 0} bytes); "
+            f"downloading {URL}",
+            flush=True,
+        )
+        src.parent.mkdir(parents=True, exist_ok=True)
+        if src.exists():
+            src.unlink()
+        try:
+            urllib.request.urlretrieve(URL, src)
+        except Exception as exc:
+            print(f"[entrypoint] WARNING: NudeNet download failed: {exc}", flush=True)
+    if _onnx_ok(src):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            dest.unlink()
+        try:
+            os.link(src, dest)
+        except OSError:
+            shutil.copy2(src, dest)
+        print(f"[entrypoint] NudeNet linked from baked image: {dest}", flush=True)
+    else:
+        print(
+            f"[entrypoint] WARNING: baked NudeNet missing/invalid at {src} "
+            f"(rebuild image with a real nn-onnx/640m.onnx)",
+            flush=True,
+        )
 PY
 }
 

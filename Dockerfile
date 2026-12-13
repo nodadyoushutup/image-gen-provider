@@ -57,6 +57,8 @@ COPY comfy_custom_nodes/external_pup/ "${COMFYUI_DIR}/custom_nodes/external_pup/
 COPY api/ /opt/api/
 
 # NudeNet 640m — prefer local nn-onnx bake; fall back to official release for CI.
+# nn-onnx/*.onnx is gitignored; clean CI builds always hit the download path.
+# Fail the build if the result is undersized or HTML (GitHub auth/error pages).
 RUN mkdir -p /opt/nn-onnx
 COPY nn-onnx/ /opt/nn-onnx/
 RUN python - <<'PY'
@@ -64,13 +66,36 @@ from pathlib import Path
 import urllib.request
 
 dest = Path("/opt/nn-onnx/640m.onnx")
-if dest.is_file() and dest.stat().st_size > 1_000_000:
+MIN = 1_000_000
+URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
+
+
+def _onnx_ok(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size <= MIN:
+        return False
+    head = path.read_bytes()[:64].lstrip()
+    return not head.startswith(b"<")
+
+
+if _onnx_ok(dest):
     print(f"[build] NudeNet already baked: {dest} ({dest.stat().st_size} bytes)")
 else:
-    url = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
-    print(f"[build] downloading NudeNet 640m from {url}")
+    if dest.exists():
+        print(
+            f"[build] discarding invalid NudeNet stub "
+            f"({dest.stat().st_size} bytes); downloading {URL}"
+        )
+        dest.unlink()
+    else:
+        print(f"[build] downloading NudeNet 640m from {URL}")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    urllib.request.urlretrieve(url, dest)
+    urllib.request.urlretrieve(URL, dest)
+    if not _onnx_ok(dest):
+        size = dest.stat().st_size if dest.exists() else 0
+        raise SystemExit(
+            f"[build] ERROR: NudeNet bake failed — got {size} bytes at {dest} "
+            f"(need >{MIN} binary ONNX, not HTML). Check network / release URL."
+        )
     print(f"[build] saved {dest} ({dest.stat().st_size} bytes)")
 PY
 

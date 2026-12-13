@@ -45,6 +45,17 @@ _persist_lock = threading.Lock()
 _last_persist_at = 0.0
 
 
+def _hf_token() -> str | None:
+    """Return a usable HF token, or None if unset / still a RunPod secret placeholder."""
+    raw = (os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    if not raw:
+        return None
+    # Unexpanded `{{ RUNPOD_SECRET_* }}` is non-empty but not a real token.
+    if raw.startswith("{{") or "RUNPOD_SECRET" in raw:
+        return None
+    return raw
+
+
 class DownloadRequest(BaseModel):
     asset_ids: list[str] = Field(default_factory=list)
 
@@ -273,7 +284,7 @@ def _download_one(asset: AssetSpec) -> None:
             _persist_jobs(force=True)
             return
 
-        token = os.environ.get("HUGGING_FACE_HUB_TOKEN") or None
+        token = _hf_token()
         _set_job(
             asset.id,
             status="downloading",
@@ -356,7 +367,7 @@ def _list_payload(*, page: str | None = None) -> dict[str, Any]:
         "flux_clip_precision": os.environ.get(
             "FLUX_CLIP_PRECISION", os.environ.get("FLUX_PRECISION", "int8")
         ),
-        "hf_token_set": bool(os.environ.get("HUGGING_FACE_HUB_TOKEN")),
+        "hf_token_set": _hf_token() is not None,
         "assets": [asset_status(a) for a in specs],
     }
 

@@ -1,7 +1,7 @@
 {
   "template": {
     "name": "image-gen-provider-prod",
-    "imageName": "ghcr.io/nodadyoushutup/image-gen-provider:latest",
+    "imageName": "ghcr.io/nodadyoushutup/image-gen-provider:1.1.1",
     "readme": "Flux 3 Image Klein (uncensored) ComfyUI + generate API on Community RTX 4090 (INT8 + sequential AtomicChat PUP). Models live on an attached Network Volume mounted at /workspace; the image itself carries no weights. Requires a RunPod secret named hf_token for gated BFL repos (Asset Manager downloads).",
     "containerDiskInGb": 40,
     "volumeInGb": 0,
@@ -141,8 +141,8 @@
     "dockerArgs": ""
   },
   "deploy_defaults": {
-    "_comment": "Not part of the RunPod Template resource — chosen when deploying a Pod from this template. Nothing below has been created or deployed.",
-    "cloudType": "COMMUNITY",
+    "_comment": "Not part of the RunPod Template resource \u2014 chosen when deploying a Pod from this template. Nothing below has been created or deployed.",
+    "cloudType": "SECURE",
     "gpuTypeIds_ranked": [
       {
         "id": "NVIDIA GeForce RTX 4090",
@@ -168,11 +168,13 @@
     ],
     "gpuCount": 1,
     "networkVolume": {
-      "status": "not created yet",
+      "status": "created",
       "sizeGb_recommended": 150,
       "sizeGb_floor": 100,
       "mountPath": "/workspace",
-      "note": "Create once in the same datacenter/region as the chosen GPU type, then attach by networkVolumeId at pod deploy time. Must exist and contain weights under /workspace/models before first boot — entrypoint.sh does not auto-download (use Asset Manager at :8090/assets after first boot). Prefer a region with Community RTX 4090 stock."
+      "note": "Create once in the same datacenter/region as the chosen GPU type, then attach by networkVolumeId at pod deploy time. Must exist and contain weights under /workspace/models before first boot \u2014 entrypoint.sh does not auto-download (use Asset Manager at :8090/assets after first boot). Prefer a region with Community RTX 4090 stock.",
+      "id": "3ppj1i1t5h",
+      "dataCenterId": "EU-RO-1"
     },
     "secrets_required": [
       "hf_token"

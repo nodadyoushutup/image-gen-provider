@@ -25,20 +25,33 @@ def baked_nudenet_src() -> Path:
     )
 
 
+def _onnx_payload_ok(path: Path, *, min_bytes: int = 1_000_000) -> bool:
+    """True when path looks like a real ONNX blob (not a tiny stub / HTML error page)."""
+    if not path.is_file() or path.stat().st_size <= min_bytes:
+        return False
+    try:
+        head = path.read_bytes()[:64].lstrip()
+    except OSError:
+        return False
+    return not head.startswith(b"<")
+
+
 def ensure_baked_nudenet(root: Path | None = None) -> bool:
     """Copy/hardlink baked NudeNet into models/nudenet if needed. Returns present."""
     dest = (root or models_dir()) / "nudenet" / "640m.onnx"
-    if dest.is_file() and dest.stat().st_size > 1_000_000:
+    if _onnx_payload_ok(dest):
         return True
     src = baked_nudenet_src()
-    if not src.is_file() or src.stat().st_size < 1_000_000:
+    if not _onnx_payload_ok(src):
         return False
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        dest.unlink()
     try:
         os.link(src, dest)
     except OSError:
         shutil.copy2(src, dest)
-    return dest.is_file()
+    return _onnx_payload_ok(dest)
 
 
 def file_status(path: Path) -> tuple[str, int | None]:
