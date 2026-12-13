@@ -1,8 +1,8 @@
-# image-gen-ecosystem
+# image-gen-provider
 
 Docker image around **ComfyUI** + a thin REST generate API for **FLUX 3 Image Klein** on [RunPod](https://www.runpod.io/).
 
-Published image (after CI): `ghcr.io/nodadyoushutup/image-gen-ecosystem`.
+Published image (after CI): `ghcr.io/nodadyoushutup/image-gen-provider`.
 
 **Designed for a high-end RunPod GPU** with **BF16** Klein (max quality). Local compose is for bring-up only — not the performance target.
 
@@ -12,7 +12,7 @@ ComfyUI serves the UI on **8188**. The generate API listens on **8090**: send a 
 
 Base image: official **`pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime`**.
 
-**`FLUX_PRECISION`** (default **`int8`**) selects which Klein files entrypoint downloads and the API loads. Use **`bf16`** later on fat RunPod GPUs; local Quadro stays on int8. Optional **`FLUX_VARIANT=base|distilled`** (default `base`).
+**`FLUX_PRECISION`** (default **`int8`**) selects which Klein files the API/workflows load. Use **`bf16`** later on fat RunPod GPUs; local Quadro stays on int8. Optional **`FLUX_VARIANT=base|distilled`** (default `base`). Weights are **not** auto-downloaded on boot — use the **Asset Manager** at `http://<host>:8090/assets` to fetch int8 and/or bf16 (and the rest of the pipeline) into `COMFYUI_MODELS_DIR`.
 
 ## Local smoke test
 
@@ -37,15 +37,16 @@ docker compose down
 
 Needs NVIDIA Container Toolkit (`gpus: all`).
 
-Host `./models` mounts to `COMFYUI_MODELS_DIR` (default `/opt/ComfyUI/models`). On boot, missing Klein weights download via `HUGGING_FACE_HUB_TOKEN`.
+Host `./models` mounts to `COMFYUI_MODELS_DIR` (default `/opt/ComfyUI/models`). Download missing weights from Asset Manager (`/assets`) using `HUGGING_FACE_HUB_TOKEN` for gated BFL repos.
 
 ## Repo layout
 
 | Path | Role |
 |------|------|
 | `Dockerfile` | Thin layer: ComfyUI + API deps on official PyTorch CUDA image |
-| `entrypoint.sh` | Models ensure → ComfyUI + uvicorn generate API |
-| `api/` | FastAPI `POST /v1/images/generations` → `image/png` |
+| `entrypoint.sh` | Resolve precision → warn if missing → ComfyUI + uvicorn (generate + Asset Manager) |
+| `api/` | FastAPI generate + Asset Manager (`/assets`, `/v1/assets`) |
+| `nn-onnx/` | Baked NudeNet `640m.onnx` source for the image |
 | `compose.yaml` | Local up/down; mounts models, workflows, api |
 | `scripts/rebuild.sh` | Build + up + prune old app image/cache |
 | `models/` | Host model store |

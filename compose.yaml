@@ -1,4 +1,4 @@
-name: image-gen-ecosystem
+name: image-gen-provider
 
 services:
   # Single container: sshd + ComfyUI + generate API + in-process AtomicChat PUP
@@ -10,15 +10,19 @@ services:
       dockerfile: Dockerfile
       args:
         PUP_IMAGE: ${PUP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
-    image: image-gen-ecosystem:local
+    image: image-gen-provider:local
     ports:
       # Host 8090 — 8080 is taken by cadvisor on this box.
       - "${API_HOST_PORT:-8090}:8090"
       - "8188:8188"
       - "${SSH_HOST_PORT:-2222}:22"
     gpus: all
+    # Profile (dev.env / production.env), then gitignored .env for secrets + local overrides.
+    # No `environment:` block: it would silently override these files.
     env_file:
-      - .env
+      - path: ${IGP_ENV_FILE:-dev.env}
+      - path: .env
+        required: false
     volumes:
       # Host path → container models root (override both for a RunPod network volume).
       - ${COMFYUI_MODELS_HOST:-./models}:${COMFYUI_MODELS_DIR:-/opt/ComfyUI/models}
@@ -27,52 +31,4 @@ services:
       - ${COMFYUI_API_HOST:-./api}:/opt/api
       # Custom node: External PUP client helpers (HTTP to in-container llama-server).
       - ${COMFYUI_CUSTOM_NODES_HOST:-./comfy_custom_nodes/external_pup}:/opt/ComfyUI/custom_nodes/external_pup
-    environment:
-      COMFYUI_LISTEN: "0.0.0.0"
-      COMFYUI_PORT: "8188"
-      API_HOST: "0.0.0.0"
-      API_PORT: "8090"
-      COMFYUI_MODELS_DIR: ${COMFYUI_MODELS_DIR:-/opt/ComfyUI/models}
-      HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
-      FLUX_HF_REPO: ${FLUX_HF_REPO:-black-forest-labs/flux-3-image-klein-comfy}
-      # int8 default for Quadro/local; set bf16 on RunPod when ready.
-      FLUX_PRECISION: ${FLUX_PRECISION:-int8}
-      FLUX_VARIANT: ${FLUX_VARIANT:-base}
-      FLUX_CLIP_PRECISION: ${FLUX_CLIP_PRECISION:-}
-      FLUX_PUP_PRECISION: ${FLUX_PUP_PRECISION:-}
-      # Built-in Comfy safetensors PUP off — in-container AtomicChat owns upsampling.
-      FLUX_PUP_ENABLED: ${FLUX_PUP_ENABLED:-false}
-      EXTERNAL_PUP_ENABLED: ${EXTERNAL_PUP_ENABLED:-true}
-      # Loopback inside this container (llama-server bound to 127.0.0.1:8080).
-      EXTERNAL_PUP_URL: ${EXTERNAL_PUP_URL:-http://127.0.0.1:8080}
-      EXTERNAL_PUP_SEQUENTIAL: ${EXTERNAL_PUP_SEQUENTIAL:-true}
-      PUP_BIN: ${PUP_BIN:-/opt/pup/llama-server}
-      PUP_MODEL: ${PUP_MODEL:-/opt/ComfyUI/models/pup/FLUX-3-Image-Klein-pup-Uncensored-Q8_0.gguf}
-      PUP_NGL: ${PUP_NGL:-99}
-      PUP_CUDA_VISIBLE_DEVICES: ${PUP_CUDA_VISIBLE_DEVICES:-0}
-      FLUX_UNET_NAME: ${FLUX_UNET_NAME:-}
-      FLUX_CLIP_NAME: ${FLUX_CLIP_NAME:-}
-      FLUX_PUP_NAME: ${FLUX_PUP_NAME:-}
-      FLUX_CLIP_DEVICE: ${FLUX_CLIP_DEVICE:-gpu:1}
-      FLUX_VAE_DEVICE: ${FLUX_VAE_DEVICE:-gpu:1}
-      # Optional path overrides (win over precision / basename maps).
-      FLUX_MAIN_MODEL: ${FLUX_MAIN_MODEL:-}
-      FLUX_CLIP_MODEL: ${FLUX_CLIP_MODEL:-}
-      FLUX_PUP_MODEL: ${FLUX_PUP_MODEL:-}
-      FLUX_VAE_MODEL: ${FLUX_VAE_MODEL:-}
-      # Party Time → NudeNet (CUDA gpu1) → Flux.2 Klein breast inpaint.
-      BREAST_REFINE_ENABLED: ${BREAST_REFINE_ENABLED:-true}
-      NUDENET_MODEL_PATH: ${NUDENET_MODEL_PATH:-/opt/ComfyUI/models/nudenet/640m.onnx}
-      NUDENET_PYTHON: ${NUDENET_PYTHON:-/opt/nudenet-venv/bin/python}
-      NUDENET_WORKER: ${NUDENET_WORKER:-/opt/api/nudenet_detect_worker.py}
-      NUDENET_CUDA_DEVICE: ${NUDENET_CUDA_DEVICE:-1}
-      NUDENET_MIN_SCORE: ${NUDENET_MIN_SCORE:-0.35}
-      FLUX2_UNET_NAME: ${FLUX2_UNET_NAME:-flux-2-klein-9b-fp8.safetensors}
-      FLUX2_CLIP_NAME: ${FLUX2_CLIP_NAME:-qwen_3_8b_fp8mixed.safetensors}
-      FLUX2_VAE_NAME: ${FLUX2_VAE_NAME:-flux2-vae.safetensors}
-      FLUX2_NIPPLE_LORA: ${FLUX2_NIPPLE_LORA:-nipplediffusion-f2-klein-9b_v2.safetensors}
-      FLUX2_NIPPLE_STRENGTH: ${FLUX2_NIPPLE_STRENGTH:-0.85}
-      BREAST_INPAINT_STRENGTH: ${BREAST_INPAINT_STRENGTH:-0.55}
-      BREAST_INPAINT_STEPS: ${BREAST_INPAINT_STEPS:-4}
-      BREAST_INPAINT_CFG: ${BREAST_INPAINT_CFG:-1.0}
     restart: unless-stopped

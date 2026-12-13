@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
-IMAGE="${COMPOSE_IMAGE:-image-gen-ecosystem:local}"
+IMAGE="${COMPOSE_IMAGE:-image-gen-provider:local}"
 
 echo "[rebuild] recording previous ${IMAGE} id (if any)"
 mapfile -t OLD_IDS < <(docker images -q "${IMAGE}" | sort -u || true)

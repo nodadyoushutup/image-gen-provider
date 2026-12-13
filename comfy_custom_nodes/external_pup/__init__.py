@@ -44,7 +44,7 @@ class ExternalPupUpsample:
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("prompt",)
     FUNCTION = "upsample"
-    CATEGORY = "image-gen-ecosystem"
+    CATEGORY = "image-gen-provider"
     DESCRIPTION = (
         "Calls EXTERNAL_PUP_URL (default http://pup:8080) — same AtomicChat "
         "service the generate API uses. Not the stock BFL safetensors upsampler."
