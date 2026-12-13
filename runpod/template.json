@@ -6,7 +6,7 @@
     "containerDiskInGb": 40,
     "volumeInGb": 0,
     "volumeMountPath": "/workspace",
-    "ports": "8090/http,8188/http,22/tcp",
+    "ports": "8090/tcp,8188/http,22/tcp",
     "env": [
       {
         "key": "HUGGING_FACE_HUB_TOKEN",

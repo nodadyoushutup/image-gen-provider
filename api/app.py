@@ -16,8 +16,8 @@ from typing import Any
 
 import httpx
 import websockets
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -112,6 +112,9 @@ _workflow_template: dict[str, Any] | None = None
 _ref_workflow_template: dict[str, Any] | None = None
 _pup_system_prompt: str | None = None
 _pup_proc: asyncio.subprocess.Process | None = None
+# Async jobs for RunPod HTTP proxy (Cloudflare ~100s cap on held connections).
+_JOB_TTL_S = float(os.environ.get("FLUX_JOB_TTL_S", "900"))
+_jobs: dict[str, dict[str, Any]] = {}
 
 
 def _set_job_stage(stage: str) -> None:
@@ -742,6 +745,8 @@ async def health() -> dict[str, str]:
         "pup": "on" if _use_builtin_pup() else "off",
         "external_pup": external_pup,
         "external_pup_url": EXTERNAL_PUP_URL if EXTERNAL_PUP_ENABLED else "",
+        # Studio uses this to opt into ?async=true (RunPod proxy ~100s cap).
+        "async_jobs": "true",
     }
     if busy and _job_started_at is not None:
         payload["job_started_at"] = f"{_job_started_at:.3f}"
@@ -750,10 +755,19 @@ async def health() -> dict[str, str]:
     return payload
 
 
-@app.post("/v1/images/generations")
-async def generate(req: GenerateRequest) -> Response:
-    if _lock.locked():
-        raise HTTPException(status_code=429, detail="generation already in progress")
+def _prune_jobs() -> None:
+    now = time.time()
+    expired = [
+        job_id
+        for job_id, job in _jobs.items()
+        if now - float(job.get("created_at") or now) > _JOB_TTL_S
+    ]
+    for job_id in expired:
+        _jobs.pop(job_id, None)
+
+
+async def _execute_generate(req: GenerateRequest) -> tuple[bytes, int]:
+    """Run one generation under the global lock (sync or async job worker)."""
     async with _lock:
         try:
             _set_job_stage("flux3")
@@ -766,10 +780,95 @@ async def generate(req: GenerateRequest) -> Response:
                     free_comfy=_free_comfy_models,
                     on_stage=_set_job_stage,
                 )
+            return png, seed
         finally:
             _set_job_stage("idle")
+
+
+async def _run_generate_job(job_id: str, req: GenerateRequest) -> None:
+    job = _jobs.get(job_id)
+    if job is None:
+        return
+    job["status"] = "running"
+    try:
+        png, seed = await _execute_generate(req)
+        job["png"] = png
+        job["seed"] = seed
+        job["status"] = "completed"
+    except HTTPException as exc:
+        job["status"] = "failed"
+        job["error"] = exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail)
+    except Exception as exc:  # noqa: BLE001 — surface to poller
+        job["status"] = "failed"
+        job["error"] = str(exc)
+    finally:
+        job["finished_at"] = time.time()
+
+
+@app.post("/v1/images/generations")
+async def generate(
+    req: GenerateRequest,
+    async_mode: bool = Query(
+        False,
+        alias="async",
+        description="Return 202 + job_id immediately; poll GET /v1/images/jobs/{id}",
+    ),
+) -> Response:
+    if _lock.locked():
+        raise HTTPException(status_code=429, detail="generation already in progress")
+    if async_mode:
+        # RunPod proxy.runpod.net (Cloudflare) closes held HTTP calls at ~100s.
+        # Async submit + short polls keep each hop under that cap.
+        _prune_jobs()
+        job_id = str(uuid.uuid4())
+        _jobs[job_id] = {
+            "status": "queued",
+            "created_at": time.time(),
+            "png": None,
+            "seed": None,
+            "error": None,
+        }
+        asyncio.create_task(_run_generate_job(job_id, req))
+        return JSONResponse(
+            {"job_id": job_id, "status": "queued"},
+            status_code=202,
+        )
+    png, seed = await _execute_generate(req)
     return Response(
         content=png,
         media_type="image/png",
         headers={"X-Image-Seed": str(seed)},
     )
+
+
+@app.get("/v1/images/jobs/{job_id}")
+async def get_generate_job(job_id: str) -> Response:
+    _prune_jobs()
+    job = _jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="unknown job_id")
+    status = str(job.get("status") or "unknown")
+    if status == "completed":
+        png = job.get("png")
+        if not isinstance(png, (bytes, bytearray)) or not png:
+            raise HTTPException(status_code=500, detail="job completed with no image")
+        seed = job.get("seed")
+        headers = {}
+        if seed is not None:
+            headers["X-Image-Seed"] = str(seed)
+        return Response(content=bytes(png), media_type="image/png", headers=headers)
+    if status == "failed":
+        raise HTTPException(
+            status_code=500,
+            detail=job.get("error") or "generation failed",
+        )
+    payload = {
+        "job_id": job_id,
+        "status": status,
+        "stage": _job_stage if _lock.locked() else "idle",
+    }
+    if _lock.locked() and _job_started_at is not None:
+        payload["job_started_at"] = f"{_job_started_at:.3f}"
+    if _lock.locked() and _stage_started_at is not None:
+        payload["stage_started_at"] = f"{_stage_started_at:.3f}"
+    return JSONResponse(payload)

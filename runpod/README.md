@@ -4,6 +4,13 @@
 project deploys from. Nothing in this folder talks to RunPod — it is a plan,
 kept in sync with `../production.env` so the two never drift.
 
+**Port 8090 is TCP, not HTTP proxy.** Generate + Party Time routinely exceeds
+Cloudflare’s ~100s held-connection limit on `*.proxy.runpod.net` (Studio gets
+502; the pod keeps finishing with nowhere to send the PNG). Point Studio at
+`http://<public-ip>:<mapped-8090>` from the pod’s TCP port map. Keep `8188/http`
+for the Comfy UI proxy if you want it. After the async job API ships in a new
+image (`?async=true` + `GET /v1/images/jobs/{id}`), HTTP proxy is safe again.
+
 ## Target hardware
 
 **Community RTX 4090 (24 GB)** running **INT8** Flux.3 Klein with
