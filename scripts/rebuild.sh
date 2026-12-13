@@ -7,14 +7,19 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
 IMAGE="${COMPOSE_IMAGE:-image-gen-provider:local}"
+export COMPOSE_IMAGE="${IMAGE}"
+export COMPOSE_PULL_POLICY="${COMPOSE_PULL_POLICY:-missing}"
 
 echo "[rebuild] recording previous ${IMAGE} id (if any)"
 mapfile -t OLD_IDS < <(docker images -q "${IMAGE}" | sort -u || true)
 
-echo "[rebuild] docker compose build"
-docker compose build
+echo "[rebuild] docker build → ${IMAGE}"
+docker build \
+  --build-arg "PUP_IMAGE=${PUP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}" \
+  -t "${IMAGE}" \
+  .
 
-echo "[rebuild] docker compose up -d"
+echo "[rebuild] docker compose up -d (COMPOSE_IMAGE=${IMAGE})"
 docker compose up -d
 
 echo "[rebuild] removing superseded ${IMAGE} digests"
