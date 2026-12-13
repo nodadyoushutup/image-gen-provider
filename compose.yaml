@@ -7,7 +7,7 @@ services:
   comfyui:
     # Default: pinned GHCR release. Local rebuild: COMPOSE_IMAGE=image-gen-provider:local
     # (see scripts/rebuild.sh). Override with COMPOSE_IMAGE=...:latest if needed.
-    image: ${COMPOSE_IMAGE:-ghcr.io/nodadyoushutup/image-gen-provider:1.1.0}
+    image: ${COMPOSE_IMAGE:-ghcr.io/nodadyoushutup/image-gen-provider:1.1.1}
     pull_policy: ${COMPOSE_PULL_POLICY:-always}
     ports:
       # Host 8090 — 8080 is taken by cadvisor on this box.
