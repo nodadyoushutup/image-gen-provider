@@ -180,8 +180,7 @@ else:
 PY
 }
 
-# NudeNet is baked into the image at /opt/nn-onnx/640m.onnx (repo nn-onnx/).
-# If the bake is a stub/HTML (CI download failure), re-fetch once at boot.
+# NudeNet is baked into the image at /opt/nn-onnx/640m.onnx (repo nn-onnx/640m.onnx).
 ensure_baked_nudenet() {
   python - <<'PY'
 import os
@@ -189,10 +188,6 @@ import shutil
 from pathlib import Path
 
 MIN = 1_000_000
-URL = (
-    "https://github.com/nodadyoushutup/image-gen-provider/"
-    "releases/download/nudenet-640m/640m.onnx"
-)
 src = Path(os.environ.get("NUDENET_BAKED_PATH", "/opt/nn-onnx/640m.onnx"))
 dest = Path(
     os.environ.get(
@@ -211,40 +206,21 @@ def _onnx_ok(path: Path) -> bool:
 
 if _onnx_ok(dest):
     print(f"[entrypoint] NudeNet present: {dest}", flush=True)
+elif _onnx_ok(src):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        dest.unlink()
+    try:
+        os.link(src, dest)
+    except OSError:
+        shutil.copy2(src, dest)
+    print(f"[entrypoint] NudeNet linked from baked image: {dest}", flush=True)
 else:
-    if not _onnx_ok(src):
-        print(
-            f"[entrypoint] baked NudeNet invalid at {src} "
-            f"({src.stat().st_size if src.exists() else 0} bytes); "
-            f"downloading {URL}",
-            flush=True,
-        )
-        src.parent.mkdir(parents=True, exist_ok=True)
-        if src.exists():
-            src.unlink()
-        try:
-            import subprocess
-
-            subprocess.check_call(
-                ["curl", "-fsSL", "--retry", "3", "-o", str(src), URL]
-            )
-        except Exception as exc:
-            print(f"[entrypoint] WARNING: NudeNet download failed: {exc}", flush=True)
-    if _onnx_ok(src):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            dest.unlink()
-        try:
-            os.link(src, dest)
-        except OSError:
-            shutil.copy2(src, dest)
-        print(f"[entrypoint] NudeNet linked from baked image: {dest}", flush=True)
-    else:
-        print(
-            f"[entrypoint] WARNING: baked NudeNet missing/invalid at {src} "
-            f"(rebuild image with a real nn-onnx/640m.onnx)",
-            flush=True,
-        )
+    print(
+        f"[entrypoint] WARNING: baked NudeNet missing/invalid at {src} "
+        f"(image must COPY nn-onnx/640m.onnx at build)",
+        flush=True,
+    )
 PY
 }
 

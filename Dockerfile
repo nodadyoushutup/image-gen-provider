@@ -57,63 +57,24 @@ COPY workflows/ "${COMFYUI_DIR}/user/default/workflows/"
 COPY comfy_custom_nodes/external_pup/ "${COMFYUI_DIR}/custom_nodes/external_pup/"
 COPY api/ /opt/api/
 
-# NudeNet 640m — prefer local nn-onnx bake; fall back to official release for CI.
-# nn-onnx/*.onnx is gitignored; clean CI builds always hit the download path.
-# Fail the build if the result is undersized or HTML (GitHub auth/error pages).
+# NudeNet 640m — tracked in-repo at nn-onnx/640m.onnx and COPY'd into the image.
 RUN mkdir -p /opt/nn-onnx
-COPY nn-onnx/ /opt/nn-onnx/
+COPY nn-onnx/640m.onnx /opt/nn-onnx/640m.onnx
 RUN python - <<'PY'
 from pathlib import Path
-import subprocess
 
 dest = Path("/opt/nn-onnx/640m.onnx")
 MIN = 1_000_000
-# Upstream notAI-tech release now redirects anonymous clients to login HTML.
-# Hosted copy on this repo's public release (see tag nudenet-640m).
-URL = (
-    "https://github.com/nodadyoushutup/image-gen-provider/"
-    "releases/download/nudenet-640m/640m.onnx"
-)
-
-
-def _onnx_ok(path: Path) -> bool:
-    if not path.is_file() or path.stat().st_size <= MIN:
-        return False
-    head = path.read_bytes()[:64].lstrip()
-    return not head.startswith(b"<")
-
-
-if _onnx_ok(dest):
-    print(f"[build] NudeNet already baked: {dest} ({dest.stat().st_size} bytes)")
-else:
-    if dest.exists():
-        print(
-            f"[build] discarding invalid NudeNet stub "
-            f"({dest.stat().st_size} bytes); downloading {URL}"
-        )
-        dest.unlink()
-    else:
-        print(f"[build] downloading NudeNet 640m from {URL}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    # curl follows GitHub release → Azure blob redirects; urllib often saves HTML.
-    subprocess.check_call(
-        [
-            "curl",
-            "-fsSL",
-            "--retry",
-            "3",
-            "-o",
-            str(dest),
-            URL,
-        ]
+if not dest.is_file() or dest.stat().st_size <= MIN:
+    raise SystemExit(
+        f"[build] ERROR: expected real NudeNet ONNX at {dest} "
+        f"(got {dest.stat().st_size if dest.exists() else 0} bytes). "
+        f"Commit nn-onnx/640m.onnx — do not rely on a download."
     )
-    if not _onnx_ok(dest):
-        size = dest.stat().st_size if dest.exists() else 0
-        raise SystemExit(
-            f"[build] ERROR: NudeNet bake failed — got {size} bytes at {dest} "
-            f"(need >{MIN} binary ONNX, not HTML). Check network / release URL."
-        )
-    print(f"[build] saved {dest} ({dest.stat().st_size} bytes)")
+head = dest.read_bytes()[:64].lstrip()
+if head.startswith(b"<"):
+    raise SystemExit(f"[build] ERROR: {dest} looks like HTML, not ONNX")
+print(f"[build] NudeNet baked: {dest} ({dest.stat().st_size} bytes)")
 PY
 
 # In-container AtomicChat PUP (llama.cpp server + shared libs). Sequential

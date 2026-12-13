@@ -40,6 +40,8 @@ text_encoders/
 *.pth
 *.bin
 *.onnx
+# NudeNet 640m is part of the image bake — tracked and COPY'd at build.
+!nn-onnx/640m.onnx
 huggingface/
 .cache/
 HF_HOME/
@@ -68,8 +70,8 @@ outputs/
 generated/
 data/
 
-# NudeNet bake dir: keep layout in git; ignore the ONNX payload (Docker COPY
-# uses local file when present, else downloads this repo's nudenet-640m release).
+# NudeNet bake dir (weights tracked above as !nn-onnx/640m.onnx).
 nn-onnx/**
 !nn-onnx/
 !nn-onnx/.gitkeep
+!nn-onnx/640m.onnx
