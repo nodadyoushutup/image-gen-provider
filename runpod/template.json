@@ -1,0 +1,181 @@
+{
+  "template": {
+    "name": "image-gen-provider-prod",
+    "imageName": "ghcr.io/nodadyoushutup/image-gen-provider:latest",
+    "readme": "Flux 3 Image Klein (uncensored) ComfyUI + generate API on Community RTX 4090 (INT8 + sequential AtomicChat PUP). Models live on an attached Network Volume mounted at /workspace; the image itself carries no weights. Requires a RunPod secret named hf_token for gated BFL repos (Asset Manager downloads).",
+    "containerDiskInGb": 40,
+    "volumeInGb": 0,
+    "volumeMountPath": "/workspace",
+    "ports": "8090/http,8188/http,22/tcp",
+    "env": [
+      {
+        "key": "HUGGING_FACE_HUB_TOKEN",
+        "value": "{{ RUNPOD_SECRET_hf_token }}"
+      },
+      {
+        "key": "COMFYUI_MODELS_DIR",
+        "value": "/workspace/models"
+      },
+      {
+        "key": "FLUX_HF_REPO",
+        "value": "black-forest-labs/flux-3-image-klein-comfy"
+      },
+      {
+        "key": "FLUX_PRECISION",
+        "value": "int8"
+      },
+      {
+        "key": "FLUX_VARIANT",
+        "value": "base"
+      },
+      {
+        "key": "FLUX_CLIP_PRECISION",
+        "value": "int8"
+      },
+      {
+        "key": "FLUX_PUP_PRECISION",
+        "value": "int8"
+      },
+      {
+        "key": "FLUX_CLIP_DEVICE",
+        "value": "gpu:0"
+      },
+      {
+        "key": "FLUX_VAE_DEVICE",
+        "value": "gpu:0"
+      },
+      {
+        "key": "FLUX_PUP_ENABLED",
+        "value": "false"
+      },
+      {
+        "key": "EXTERNAL_PUP_ENABLED",
+        "value": "true"
+      },
+      {
+        "key": "EXTERNAL_PUP_URL",
+        "value": "http://127.0.0.1:8080"
+      },
+      {
+        "key": "EXTERNAL_PUP_SEQUENTIAL",
+        "value": "true"
+      },
+      {
+        "key": "PUP_BIN",
+        "value": "/opt/pup/llama-server"
+      },
+      {
+        "key": "PUP_MODEL",
+        "value": "/workspace/models/pup/FLUX-3-Image-Klein-pup-Uncensored-Q8_0.gguf"
+      },
+      {
+        "key": "PUP_NGL",
+        "value": "99"
+      },
+      {
+        "key": "PUP_CUDA_VISIBLE_DEVICES",
+        "value": "0"
+      },
+      {
+        "key": "BREAST_REFINE_ENABLED",
+        "value": "true"
+      },
+      {
+        "key": "NUDENET_MODEL_PATH",
+        "value": "/workspace/models/nudenet/640m.onnx"
+      },
+      {
+        "key": "NUDENET_PYTHON",
+        "value": "/opt/nudenet-venv/bin/python"
+      },
+      {
+        "key": "NUDENET_WORKER",
+        "value": "/opt/api/nudenet_detect_worker.py"
+      },
+      {
+        "key": "NUDENET_CUDA_DEVICE",
+        "value": "0"
+      },
+      {
+        "key": "NUDENET_MIN_SCORE",
+        "value": "0.35"
+      },
+      {
+        "key": "FLUX2_UNET_NAME",
+        "value": "flux-2-klein-9b-fp8.safetensors"
+      },
+      {
+        "key": "FLUX2_CLIP_NAME",
+        "value": "qwen_3_8b_fp8mixed.safetensors"
+      },
+      {
+        "key": "FLUX2_VAE_NAME",
+        "value": "flux2-vae.safetensors"
+      },
+      {
+        "key": "FLUX2_NIPPLE_LORA",
+        "value": "nipplediffusion-f2-klein-9b_v2.safetensors"
+      },
+      {
+        "key": "FLUX2_NIPPLE_STRENGTH",
+        "value": "0.85"
+      },
+      {
+        "key": "BREAST_INPAINT_STRENGTH",
+        "value": "0.55"
+      },
+      {
+        "key": "BREAST_INPAINT_STEPS",
+        "value": "4"
+      },
+      {
+        "key": "BREAST_INPAINT_CFG",
+        "value": "1.0"
+      },
+      {
+        "key": "FLUX_GENERATE_TIMEOUT_S",
+        "value": "1200"
+      }
+    ],
+    "isPublic": false,
+    "dockerArgs": ""
+  },
+  "deploy_defaults": {
+    "_comment": "Not part of the RunPod Template resource — chosen when deploying a Pod from this template. Nothing below has been created or deployed.",
+    "cloudType": "COMMUNITY",
+    "gpuTypeIds_ranked": [
+      {
+        "id": "NVIDIA GeForce RTX 4090",
+        "displayName": "RTX 4090",
+        "pool": "ADA_24",
+        "vramGb": 24,
+        "why": "Primary pick for INT8: best $/hr and INT8 tensor-core speed on Community (~$0.34/hr). Sequential PUP + Party Time keep peak VRAM under 24 GB."
+      },
+      {
+        "id": "NVIDIA GeForce RTX 5090",
+        "displayName": "RTX 5090",
+        "pool": "ADA_32_PRO",
+        "vramGb": 32,
+        "why": "Faster INT8 and more headroom; higher $/hr. Use when 4090 stock is tight or latency matters more than cost."
+      },
+      {
+        "id": "NVIDIA RTX A6000",
+        "displayName": "RTX A6000",
+        "pool": "AMPERE_48",
+        "vramGb": 48,
+        "why": "48 GB fallback if you want less thrash or a later bf16 flip; usually slower than a 4090 for INT8."
+      }
+    ],
+    "gpuCount": 1,
+    "networkVolume": {
+      "status": "not created yet",
+      "sizeGb_recommended": 150,
+      "sizeGb_floor": 100,
+      "mountPath": "/workspace",
+      "note": "Create once in the same datacenter/region as the chosen GPU type, then attach by networkVolumeId at pod deploy time. Must exist and contain weights under /workspace/models before first boot — entrypoint.sh does not auto-download (use Asset Manager at :8090/assets after first boot). Prefer a region with Community RTX 4090 stock."
+    },
+    "secrets_required": [
+      "hf_token"
+    ]
+  }
+}

@@ -4,7 +4,8 @@ Docker image around **ComfyUI** + a thin REST generate API for **FLUX 3 Image Kl
 
 Published image (after CI): `ghcr.io/nodadyoushutup/image-gen-provider`.
 
-**Designed for a high-end RunPod GPU** with **BF16** Klein (max quality). Local compose is for bring-up only — not the performance target.
+**Designed for RunPod Community RTX 4090** with **INT8** Klein + sequential AtomicChat PUP. Local compose is for bring-up only — not the performance target.
+
 
 ## Status
 
@@ -12,7 +13,7 @@ ComfyUI serves the UI on **8188**. The generate API listens on **8090**: send a 
 
 Base image: official **`pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime`**.
 
-**`FLUX_PRECISION`** (default **`int8`**) selects which Klein files the API/workflows load. Use **`bf16`** later on fat RunPod GPUs; local Quadro stays on int8. Optional **`FLUX_VARIANT=base|distilled`** (default `base`). Weights are **not** auto-downloaded on boot — use the **Asset Manager** at `http://<host>:8090/assets` to fetch int8 and/or bf16 (and the rest of the pipeline) into `COMFYUI_MODELS_DIR`.
+**`FLUX_PRECISION`** (default **`int8`**) selects which Klein files the API/workflows load. Production and local both use **int8** on the 4090 / Quadro path; use **`bf16`** only on 48 GB+ pods. Optional **`FLUX_VARIANT=base|distilled`** (default `base`). Weights are **not** auto-downloaded on boot — use the **Asset Manager** at `http://<host>:8090/assets` to fetch int8 and/or bf16 (and the rest of the pipeline) into `COMFYUI_MODELS_DIR`.
 
 ## Local smoke test
 

@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,11 @@ import httpx
 import websockets
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+
+from .assets_catalog import ensure_baked_nudenet
+from .assets_manager import router as assets_router
 
 COMFY_HOST = os.environ.get("COMFYUI_INTERNAL_HOST", "127.0.0.1")
 COMFY_PORT = int(os.environ.get("COMFYUI_PORT", "8188"))
@@ -89,10 +94,20 @@ PARTY_TIME_NODE_ID = "16"
 SELECT_CLIP_NODE_ID = "30"
 SELECT_VAE_NODE_ID = "31"
 
-app = FastAPI(title="image-gen-ecosystem", version="0.1.0")
+app = FastAPI(title="image-gen-provider", version="0.1.0")
+app.include_router(assets_router)
+_ASSETS_STATIC = Path(__file__).resolve().parent / "static" / "assets"
+if _ASSETS_STATIC.is_dir():
+    app.mount(
+        "/assets/static",
+        StaticFiles(directory=str(_ASSETS_STATIC)),
+        name="assets_static",
+    )
 _lock = asyncio.Lock()
 # idle | pup | flux3 | nudenet | flux2 — visible via /health for Studio status pill
 _job_stage: str = "idle"
+_job_started_at: float | None = None  # unix seconds, whole generation
+_stage_started_at: float | None = None  # unix seconds, current stage
 _workflow_template: dict[str, Any] | None = None
 _ref_workflow_template: dict[str, Any] | None = None
 _pup_system_prompt: str | None = None
@@ -100,8 +115,19 @@ _pup_proc: asyncio.subprocess.Process | None = None
 
 
 def _set_job_stage(stage: str) -> None:
-    global _job_stage
-    _job_stage = stage
+    global _job_stage, _job_started_at, _stage_started_at
+    now = time.time()
+    next_stage = str(stage or "idle").strip().lower() or "idle"
+    if next_stage == "idle":
+        _job_stage = "idle"
+        _job_started_at = None
+        _stage_started_at = None
+        return
+    if _job_stage == "idle" or _job_started_at is None:
+        _job_started_at = now
+    if next_stage != _job_stage:
+        _stage_started_at = now
+    _job_stage = next_stage
 
 _DATA_URL_RE = re.compile(
     r"^data:image/(png|jpeg|jpg|webp|gif);base64,(.+)$",
@@ -681,6 +707,7 @@ async def _generate_png(req: GenerateRequest) -> tuple[bytes, int]:
 
 @app.on_event("startup")
 async def _startup() -> None:
+    ensure_baked_nudenet()
     await _wait_comfy()
     _load_workflow()
     if REF_WORKFLOW_PATH.is_file():
@@ -705,16 +732,22 @@ async def health() -> dict[str, str]:
                 external_pup = "ok" if r.status_code == 200 else "down"
         except Exception:
             external_pup = "down"
-    stage = _job_stage if _lock.locked() else "idle"
-    return {
+    busy = _lock.locked()
+    stage = _job_stage if busy else "idle"
+    payload = {
         "status": "ok" if comfy == "ok" else "degraded",
         "comfyui": comfy,
-        "busy": "true" if _lock.locked() else "false",
+        "busy": "true" if busy else "false",
         "stage": stage,
         "pup": "on" if _use_builtin_pup() else "off",
         "external_pup": external_pup,
         "external_pup_url": EXTERNAL_PUP_URL if EXTERNAL_PUP_ENABLED else "",
     }
+    if busy and _job_started_at is not None:
+        payload["job_started_at"] = f"{_job_started_at:.3f}"
+    if busy and _stage_started_at is not None:
+        payload["stage_started_at"] = f"{_stage_started_at:.3f}"
+    return payload
 
 
 @app.post("/v1/images/generations")

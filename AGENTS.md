@@ -8,11 +8,12 @@ RunPod-deployable Docker image + API for Flux 3 Image Klein (uncensored). Repo/f
 
 ## Design target
 
-- **Primary host:** a high-end RunPod GPU pod — not a low-VRAM laptop. Local compose is for wiring/UI only.
-- **Primary weights:** **BF16** Klein for max quality (distilled for generate; Base when LoRA/train). int8 is fallback only.
-- **Quality path:** prompt upsampler on; size the GPU so BF16 DiT + TE + VAE (+ upsampler) do not depend on aggressive offload.
-- **VRAM aim:** prefer **48 GB+**; **80 GB class** (A100/H100/equivalent) when keeping the BF16 upsampler resident. 24 GB is a stretch for full BF16+upsampler.
+- **Primary host:** RunPod **Community RTX 4090** (24 GB) — not a low-VRAM laptop. Local compose is for wiring/UI only.
+- **Primary weights:** **INT8** Klein base + INT8 CLIP on the 4090 (`production.env`). **BF16** is optional later on 48 GB+.
+- **Quality path:** external AtomicChat PUP on with **sequential** GPU handoff (required on 24 GB). Party Time also sequential.
+- **VRAM aim:** 24 GB with sequential PUP/Party Time; 48 GB+ only if you want resident PUP or bf16 without thrash.
 - **Persistence:** network volume for `COMFYUI_MODELS_DIR`; image from GHCR.
+
 
 ## Standing rules
 

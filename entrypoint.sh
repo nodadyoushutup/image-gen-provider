@@ -138,69 +138,75 @@ start_sshd() {
   echo "[entrypoint] sshd listening on :22"
 }
 
-ensure_main_model() {
-  if [[ -f "${MAIN_PATH}" ]]; then
-    echo "[entrypoint] Main model present: ${MAIN_PATH}"
-    return 0
-  fi
-
-  echo "[entrypoint] Main model missing: ${MAIN_PATH}"
-
-  if [[ -z "${HUGGING_FACE_HUB_TOKEN:-}" ]]; then
-    echo "[entrypoint] ERROR: set HUGGING_FACE_HUB_TOKEN to download gated weights." >&2
-    exit 1
-  fi
-
-  # Pull only the precision selected above (default int8) — no BF16 unless asked.
+# Weights are operator-managed via the Asset Manager UI (/assets). Boot never
+# auto-downloads from Hugging Face — only warns if the active pipeline files
+# are missing so Comfy/API can still start for wiring checks.
+warn_missing_pipeline_weights() {
   python - <<'PY'
 import os
-import sys
 from pathlib import Path
 
-from huggingface_hub import hf_hub_download
-
-repo = os.environ.get("FLUX_HF_REPO", "black-forest-labs/flux-3-image-klein-comfy")
 models_dir = Path(os.environ.get("COMFYUI_MODELS_DIR", "/opt/ComfyUI/models"))
 files = [
-    os.environ["FLUX_MAIN_MODEL"],
-    os.environ["FLUX_CLIP_MODEL"],
-    os.environ["FLUX_VAE_MODEL"],
-    os.environ["FLUX_PUP_MODEL"],
+    os.environ.get("FLUX_MAIN_MODEL", ""),
+    os.environ.get("FLUX_CLIP_MODEL", ""),
+    os.environ.get("FLUX_VAE_MODEL", ""),
 ]
+if os.environ.get("FLUX_PUP_ENABLED", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}:
+    files.append(os.environ.get("FLUX_PUP_MODEL", ""))
 
-seen = set()
-ordered = []
-for f in files:
-    if f not in seen:
-        seen.add(f)
-        ordered.append(f)
-
-models_dir.mkdir(parents=True, exist_ok=True)
-
-for rel in ordered:
-    dest = models_dir / rel
-    if dest.is_file():
-        print(f"[entrypoint] skip (exists): {dest}", flush=True)
+missing = []
+for rel in files:
+    rel = (rel or "").strip()
+    if not rel:
         continue
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    print(f"[entrypoint] downloading {repo}/{rel} -> {dest}", flush=True)
-    try:
-        path = hf_hub_download(
-            repo_id=repo,
-            filename=rel,
-            local_dir=str(models_dir),
-            token=os.environ.get("HUGGING_FACE_HUB_TOKEN"),
-        )
-        print(f"[entrypoint] saved: {path}", flush=True)
-    except Exception as e:
-        print(f"[entrypoint] ERROR downloading {rel}: {e}", file=sys.stderr, flush=True)
-        sys.exit(1)
+    dest = models_dir / rel
+    if not dest.is_file():
+        missing.append(rel)
 
-main = models_dir / os.environ["FLUX_MAIN_MODEL"]
-if not main.is_file():
-    print(f"[entrypoint] ERROR: main model still missing after download: {main}", file=sys.stderr)
-    sys.exit(1)
-print(f"[entrypoint] Main model ready: {main}", flush=True)
+if missing:
+    print(
+        "[entrypoint] WARNING: pipeline weights missing (download via Asset Manager /assets):",
+        flush=True,
+    )
+    for rel in missing:
+        print(f"[entrypoint]   - {rel}", flush=True)
+else:
+    print(f"[entrypoint] Main model present: {models_dir / os.environ['FLUX_MAIN_MODEL']}", flush=True)
+PY
+}
+
+# NudeNet is baked into the image at /opt/nn-onnx/640m.onnx (repo nn-onnx/).
+ensure_baked_nudenet() {
+  python - <<'PY'
+import os
+import shutil
+from pathlib import Path
+
+src = Path(os.environ.get("NUDENET_BAKED_PATH", "/opt/nn-onnx/640m.onnx"))
+dest = Path(
+    os.environ.get(
+        "NUDENET_MODEL_PATH",
+        "/opt/ComfyUI/models/nudenet/640m.onnx",
+    )
+)
+if dest.is_file() and dest.stat().st_size > 1_000_000:
+    print(f"[entrypoint] NudeNet present: {dest}", flush=True)
+elif src.is_file() and src.stat().st_size > 1_000_000:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dest)
+    except OSError:
+        shutil.copy2(src, dest)
+    print(f"[entrypoint] NudeNet linked from baked image: {dest}", flush=True)
+else:
+    print(
+        f"[entrypoint] WARNING: baked NudeNet missing at {src} "
+        f"(rebuild image with nn-onnx/640m.onnx)",
+        flush=True,
+    )
 PY
 }
 
@@ -270,7 +276,8 @@ PY
 }
 
 start_sshd
-ensure_main_model
+ensure_baked_nudenet
+warn_missing_pipeline_weights
 apply_workflow_precision
 
 # In-container AtomicChat PUP binary + CUDA12 libs (baked at image build).

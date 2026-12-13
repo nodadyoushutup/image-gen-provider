@@ -56,6 +56,24 @@ COPY workflows/ "${COMFYUI_DIR}/user/default/workflows/"
 COPY comfy_custom_nodes/external_pup/ "${COMFYUI_DIR}/custom_nodes/external_pup/"
 COPY api/ /opt/api/
 
+# NudeNet 640m — prefer local nn-onnx bake; fall back to official release for CI.
+RUN mkdir -p /opt/nn-onnx
+COPY nn-onnx/ /opt/nn-onnx/
+RUN python - <<'PY'
+from pathlib import Path
+import urllib.request
+
+dest = Path("/opt/nn-onnx/640m.onnx")
+if dest.is_file() and dest.stat().st_size > 1_000_000:
+    print(f"[build] NudeNet already baked: {dest} ({dest.stat().st_size} bytes)")
+else:
+    url = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
+    print(f"[build] downloading NudeNet 640m from {url}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    urllib.request.urlretrieve(url, dest)
+    print(f"[build] saved {dest} ({dest.stat().st_size} bytes)")
+PY
+
 # In-container AtomicChat PUP (llama.cpp server + shared libs). Sequential
 # handoff starts/stops this binary — no sibling compose service.
 COPY --from=pup-bin /app/ /opt/pup/
