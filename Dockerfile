@@ -2,7 +2,7 @@
 # Rebuild this often; the heavy torch/CUDA stack comes from Docker Hub.
 # AtomicChat PUP (llama-server) is baked into this same image — one container.
 
-ARG PYTORCH_IMAGE=pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime
+ARG PYTORCH_IMAGE=pytorch/pytorch:2.16.0-cuda13.2-cudnn9-runtime
 ARG PUP_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda
 FROM ${PUP_IMAGE} AS pup-bin
 
