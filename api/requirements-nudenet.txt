@@ -1,6 +1,6 @@
 # Isolated venv only (/opt/nudenet-venv). Do not install into Comfy/torch env.
 nudenet>=3.4.2
-onnxruntime-gpu==1.22.0
+onnxruntime-gpu==1.32.0
 nvidia-cublas-cu12>=12.4.0
 nvidia-cudnn-cu12>=9.0.0
 nvidia-cuda-runtime-cu12>=12.4.0
